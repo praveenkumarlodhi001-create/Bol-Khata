@@ -181,9 +181,9 @@ function Dashboard() {
   }
 
   // true = save ho gaya, false = fail (form tab apna data bachakar rakhta hai)
-  async function handleAdd(name, amount, type, reason = '', phone = '', items = null) {
+  async function handleAdd(name, amount, type, reason = '', phone = '', items = null, opId = null) {
     try {
-      setData(await addTransaction(name, amount, type, reason, phone, items)) // phone me turant save, net ho ya na ho
+      setData(await addTransaction(name, amount, type, reason, phone, items, opId)) // phone me turant save, net ho ya na ho
       showToast(tr('savedToast', { name }), 'celebrate')
       if (!reduceMotion) { setSavedBurst(true); burstScale.setValue(0.4); burstOpacity.setValue(1); Animated.sequence([Animated.spring(burstScale, { toValue: 1.15, useNativeDriver: true }), Animated.timing(burstScale, { toValue: 1, duration: 120, useNativeDriver: true }), Animated.delay(260), Animated.timing(burstOpacity, { toValue: 0, duration: 180, useNativeDriver: true })]).start(({ finished }) => { if (finished) setSavedBurst(false) }) }
       runSync(true) // server ko bhejna peeche chalta hai
@@ -198,11 +198,11 @@ function Dashboard() {
     try {
       const result = await importCustomersFromContacts(contacts)
       setData(result)
-      showToast(`${result.added || 0} ग्राहक जोड़े गए${result.skipped ? ` · ${result.skipped} पहले से मौजूद` : ''}`, 'ok')
+      showToast(`${tr('contactImportSuccess', { count: result.added || 0 })}${result.skipped ? ` ${tr('contactImportSkipped', { count: result.skipped })}` : ''}`, 'ok')
       runSync(true)
       return { ok: true, added: result.added || 0, skipped: result.skipped || 0 }
     } catch (e) {
-      showToast(e.message || 'कॉन्टैक्ट इम्पोर्ट नहीं हो पाए।', 'err')
+      showToast(e.message || tr('contactReadFailed'), 'err')
       return { ok: false }
     }
   }
@@ -358,7 +358,7 @@ function Dashboard() {
         ) : tab === 'mine' ? (
           <><ReportCard version={reportVersion} /><MyAccounts refreshKey={refreshKey} onToast={showToast} /></>
         ) : (
-          <ProfileTab pending={data.pending || 0} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} />
+          <ProfileTab pending={data.pending || 0} summary={data.summary} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} />
         )}
 
         {tab !== 'profile' ? <Text style={styles.footer}>{tr('footer')}</Text> : null}
@@ -382,7 +382,7 @@ function Dashboard() {
             </View>
             {toast ? <Animated.View style={[styles.sheetToast, toast.kind === 'err' && styles.toastErr, shadow, { opacity: toastProgress, transform: [{ translateY: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }] }]}><View style={styles.toastRow}><Animated.View style={{ transform: [{ scale: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }] }}><Icon name={toast.kind === 'err' ? 'alert-circle-outline' : 'checkmark-circle'} size={20} color="#FFFFFF" cut={toast.kind === 'err' ? colors.alert : colors.milkDark} /></Animated.View><Text style={[styles.toastText, { flexShrink: 1 }]}>{toast.text}</Text></View></Animated.View> : null}
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
-              <VoiceEntry onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
+              <VoiceEntry customers={data.customers} onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
               <ManualEntryForm customers={data.customers} onImportContacts={handleImportContacts} onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
               <DailyCard customers={data.customers} onApply={async (...args) => { const ok = await handleDaily(...args); if (ok) setShowEntry(false); return ok }} />
             </ScrollView>

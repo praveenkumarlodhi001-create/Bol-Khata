@@ -1,4 +1,4 @@
-## v1.11.2
+## v1.13.4
 - Added English/Hindi auth copy keys, additional translations for backup, UPI, reports, and linked accounts, and the microphone accessibility label.
 - Toast feedback uses explicit kinds; entry-save checkmark and selected-tab icon animations respect reduced motion.
 - Refined icon geometry and regenerated PNG assets.
@@ -79,7 +79,7 @@ eas build --profile production --platform android
 Play Store पर डालने के लिए इन चीज़ों की भी ज़रूरत पड़ेगी (ये सिर्फ code से नहीं होतीं):
 
 1. **Google Play Console account** — एक बार का $25 (लगभग ₹2000) registration fee
-2. **App का असली package name तय करना** — अभी `app.json` में `com.yourname.bolkhata` लिखा है, इसे बदलकर अपना (जैसे `com.aapkanaam.bolkhata`) कर लो
+2. **App का असली package name तय करना** — इस archive की Android package setting `com.bolkhata.app` है। इसे तभी इस्तेमाल करो जब Google Play Console में इसी package वाली listing को update करना हो; package ID बदलने से अलग listing बनती है
 3. **App icon और screenshots** — Play Store पर दिखाने के लिए (अभी placeholder हैं, असली icon `assets/icon.png` में डालना होगा)
 4. **Privacy Policy link** — Play Store हर app के लिए यह माँगता है, भले app simple हो
 5. Play Console में जाकर बना हुआ `.aab` upload करना, app की जानकारी भरना, फिर "Submit for review" — Google इसे review करता है (आमतौर पर कुछ दिन लगते हैं)
@@ -112,7 +112,7 @@ Login account `server/` के ज़रिए MongoDB में रहता �
 
 ## जानी हुई सीमाएँ
 
-- `com.yourname.bolkhata` package name ज़रूर बदलना — Play Store पर unique होना चाहिए
+- Play Console में package ID से मेल verify करना ज़रूरी है — Play Store पर unique होना चाहिए
 - App icon अभी placeholder है — `assets/` folder में असली icon files डालनी होंगी (1024x1024 png)
 - Voice recognition की accuracy फ़ोन के Android version और भाषा-pack पर निर्भर करती है — अलग-अलग फ़ोन पर टेस्ट करना ज़रूरी
 - Login MongoDB में है, ledger सिर्फ़ फ़ोन में — uninstall करने पर ledger चला जाएगा (backup नहीं है)
@@ -192,8 +192,9 @@ Validation in this delivery: JavaScript/JSX syntax parsing passed for 35 files. 
 - `npm test` could not be completed in the build environment because server dependencies were unavailable; run it after `npm ci` in `server/`.
 
 
-## v1.11.2 maintenance notes
+## v1.13.4 maintenance notes
 
 - Expo image picker now has native camera/photo-library permission copy configured for development and production builds.
 - Keep `.env`, `.dev-jwt-secret`, `.expo/`, `.git/`, and `node_modules/` out of shared ZIPs.
 - Server dependency and error logging hardening are documented in the repository root changelog.
+\n\n## v1.13.4 configuration note\n- Android package configured as `com.bolkhata.app`; confirm it matches the exact Play Console listing before release.\n- iOS bundle ID remains `com.vkhatabook.ledger`.\n- API URL and EAS project ID are preserved.\n- See `IMPLEMENTATION-ROADMAP-v1.14.md` for implementation order and release checks.\n

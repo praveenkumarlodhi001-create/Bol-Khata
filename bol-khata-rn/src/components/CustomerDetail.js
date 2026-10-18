@@ -9,20 +9,21 @@ import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
 import { fmt, fmtDate } from '../utils/format'
-import { reminderText, statementText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
-import { sharePdfStatement } from '../utils/pdf'
+import { reminderText, statementText, receiptText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
+import { sharePdfStatement, shareReceiptPdf } from '../utils/pdf'
+import { buildStatement, withRunningBalance, parseDateInput, startOfDay, endOfDay } from '../utils/ledger'
+import MessagePreview from './MessagePreview'
 import { getHistory, editTransaction, deleteTransaction, editCustomer } from '../services/dataService'
 
 import { BRAND_NAME } from '../config/brand'
 const RANGES = [
-  { key: 'all', label: 'सब', days: 0 },
-  { key: 'today', label: 'आज', days: 1 },
-  { key: '7', label: '7 दिन', days: 7 },
-  { key: '30', label: '30 दिन', days: 30 }
+  { key: 'all', labelKey: 'rangeAllLabel', days: 0 },
+  { key: 'today', labelKey: 'rangeTodayLabel', days: 1 },
+  { key: '7', labelKey: 'rangeSevenDaysLabel', days: 7 },
+  { key: '30', labelKey: 'rangeThirtyDaysLabel', days: 30 }
 ]
-const RANGE_NAME = { all: 'सब', today: 'आज', 7: 'पिछले 7 दिन', 30: 'पिछले 30 दिन' }
 
-// "आज" = आज रात 12 बजे से; "7 दिन" = आज समेत 7 दिन
+// Date ranges include the current day and start at local midnight.
 function sinceOf(days) {
   const d = new Date()
   d.setHours(0, 0, 0, 0)
@@ -30,18 +31,24 @@ function sinceOf(days) {
   return d.getTime()
 }
 
-// customer = server ka customer object (balance etc.), onData(naya {customers, summary}) se list ताज़ा होती है
+// Customer details come from the server; onData refreshes the customer list and summary.
 export default function CustomerDetail({ customer, shopName, upiId, onClose, onData, onDelete }) {
   const popup = usePopup()
   const { colors } = useTheme()
-  const { tr } = useT()
+  const { tr, lang } = useT()
   const styles = makeStyles(colors)
   const [rows, setRows] = useState(null)
   const [range, setRange] = useState('all')
+  const rangeName = range === 'custom' ? 'rangeCustomLabel' : (RANGES.find((item) => item.key === range)?.labelKey || 'rangeAllLabel')
+  const [preview, setPreview] = useState(null) // message preview/edit overlay: reminder, receipt or statement
+  const [showCustom, setShowCustom] = useState(false)
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+  const [customRange, setCustomRange] = useState(null) // { from, to } in ms
   const [msg, setMsg] = useState('')
   const [editEntry, setEditEntry] = useState(null) // { id, amount, reason, type }
   const [editCust, setEditCust] = useState(null) // { name, phone }
-  const [editDaily, setEditDaily] = useState(null) // { amount, reason } — roz ki fixed entry
+  const [editDaily, setEditDaily] = useState(null) // { amount, reason } for a recurring transaction
   const [busy, setBusy] = useState(false)
 
   const id = customer && customer.id
@@ -62,26 +69,31 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     setEditEntry(null)
     setEditCust(null)
     setEditDaily(null)
+    setPreview(null)
+    setShowCustom(false)
+    setCustomFrom('')
+    setCustomTo('')
+    setCustomRange(null)
     setMsg('')
     if (id) load()
   }, [id, load])
 
-  const shown = useMemo(() => {
-    if (!rows) return null
+  // Everything below is derived from the real ledger rows, so statements and totals always agree with the entries.
+  const bounds = useMemo(() => {
+    if (range === 'custom' && customRange) return customRange
     const r = RANGES.find((x) => x.key === range)
-    if (!r.days) return rows
-    const since = sinceOf(r.days)
-    return rows.filter((t) => new Date(t.at).getTime() >= since)
-  }, [rows, range])
+    return r && r.days ? { from: sinceOf(r.days), to: null } : { from: null, to: null }
+  }, [range, customRange])
+  const stmt = useMemo(() => (rows && customer ? buildStatement(rows, customer, bounds) : null), [rows, customer, bounds])
+  const withBalance = useMemo(() => (rows && customer ? withRunningBalance(rows, customer.balance) : []), [rows, customer])
+  const shown = stmt ? stmt.rows : null
 
   if (!customer) return null
   const c = customer
   const isOwe = c.balance > 0
   const isClear = c.balance < 0
-  const balText = isOwe ? `${fmt(c.balance)} देना है` : isClear ? `${fmt(c.balance)} ज़्यादा दिया` : 'हिसाब बराबर'
+  const balText = isOwe ? `${fmt(c.balance)} ${tr('customerBalanceDue')}` : isClear ? `${fmt(Math.abs(c.balance))} ${tr('customerOverpaid')}` : tr('customerSettled')
 
-  const rangeGiven = (shown || []).filter((t) => t.type === 'udhar').reduce((s, t) => s + t.amount, 0)
-  const rangePaid = (shown || []).filter((t) => t.type === 'payment').reduce((s, t) => s + t.amount, 0)
 
   async function run(fn, okMsg) {
     setBusy(true)
@@ -99,48 +111,96 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     }
   }
 
+  // Reminders, receipts and statements always open an editable preview first; nothing is sent silently.
   function remind(kind) {
-    if (!(c.balance > 0)) return setMsg('इस ग्राहक का कोई बकाया नहीं है।')
-    const text = reminderText(shopName, c, upiId)
-    if (!c.phone) setMsg('मोबाइल नंबर जोड़ दो तो सीधे उसी को जाएगा; अभी share list खुलेगी।')
-    ;(kind === 'wa' ? sendWhatsApp(c.phone, text) : sendSms(c.phone, text)).catch(() => {})
+    if (!(c.balance > 0)) return setMsg(tr('customerNoOutstanding'))
+    const text = reminderText(shopName, c, upiId, lang)
+    if (!text) return setMsg(tr('customerNoOutstanding'))
+    if (!c.phone) setMsg(tr('customerPhoneNeeded'))
+    setPreview({ title: tr('previewReminderTitle'), text, phone: c.phone, primary: kind === 'sms' ? 'sms' : 'whatsapp', requestNote: true })
+  }
+
+  function openStatement() {
+    if (!stmt) return
+    if (!stmt.consistent) return setMsg(tr('statementInconsistent'))
+    const label = range === 'custom' && customRange ? `${customFrom} – ${customTo}` : tr(rangeName)
+    setPreview({
+      title: tr('previewStatementTitle'),
+      text: statementText(shopName, c, stmt.rows, label, stmt, lang),
+      phone: c.phone,
+      primary: 'whatsapp',
+      requestNote: false,
+      pdf: () => sharePdfStatement(shopName, c, stmt.rows, label, stmt, lang)
+    })
+  }
+
+  function openReceipt(t) {
+    const tx = withBalance.find((x) => x.id === t.id) || t
+    setPreview({
+      title: tr('previewReceiptTitle'),
+      text: receiptText(shopName, c, tx, lang),
+      phone: c.phone,
+      primary: 'whatsapp',
+      requestNote: false,
+      pdf: () => shareReceiptPdf(shopName, c, tx, lang)
+    })
+  }
+
+  function applyCustomRange() {
+    const from = parseDateInput(customFrom)
+    const to = parseDateInput(customTo)
+    if (from === null || to === null) return setMsg(tr('dateInvalid'))
+    if (from > to) return setMsg(tr('dateOrder'))
+    setMsg('')
+    setCustomRange({ from: startOfDay(from), to: endOfDay(to) })
+    setRange('custom')
+  }
+
+  const previewActions = {
+    onWhatsApp: (text) => sendWhatsApp(c.phone, text),
+    onSms: (text) => sendSms(c.phone, text),
+    onShare: (text) => shareText(text)
   }
 
   async function openEntry(t) {
-    if (t.pending) return setMsg('ये entry अभी phone में है — server पर पहुँचने के बाद बदल या हटा पाओगे।')
     const udhar = t.type === 'udhar'
     const pick = await popup.choose({
       tone: udhar ? 'danger' : 'success',
       icon: udhar ? 'add-circle-outline' : 'checkmark-circle',
       title: `${udhar ? '+' : '−'}${fmt(t.amount)}`,
-      message: t.reason || (udhar ? 'उधार' : 'पैसे मिले'),
-      options: [
-        { key: 'edit', label: 'बदलो', icon: 'create-outline' },
-        { key: 'delete', label: 'हटाओ', icon: 'trash', tone: 'danger' }
-      ],
-      cancelText: 'रद्द करो'
+      message: t.reason || (udhar ? tr('giveCredit') : tr('receivePayment')),
+      options: t.pending
+        ? [{ key: 'receipt', label: tr('receiptShare'), icon: 'card-outline' }] // a not-yet-synced entry can be shared but not edited
+        : [
+          { key: 'receipt', label: tr('receiptShare'), icon: 'card-outline' },
+          { key: 'edit', label: tr('editAction'), icon: 'create-outline' },
+          { key: 'delete', label: tr('deleteAction'), icon: 'trash', tone: 'danger' }
+        ],
+      cancelText: tr('cancelAction')
     })
-    if (pick === 'edit') {
+    if (pick === 'receipt') {
+      openReceipt(t)
+    } else if (pick === 'edit') {
       setEditEntry({ id: t.id, amount: String(t.amount), reason: t.reason, type: t.type })
     } else if (pick === 'delete') {
       const ok = await popup.confirm({
         tone: 'danger',
         icon: 'trash',
-        title: 'Entry हटाओ',
-        message: 'ये entry हमेशा के लिए हट जाएगी।',
-        confirmText: 'हटाओ',
-        cancelText: 'रद्द करो'
+        title: tr('deleteEntryTitle'),
+        message: tr('deleteEntryConfirm'),
+        confirmText: tr('deleteAction'),
+        cancelText: tr('cancelAction')
       })
-      if (ok && (await run(() => deleteTransaction(t.id), 'Entry हट गई'))) load()
+      if (ok && (await run(() => deleteTransaction(t.id), tr('entryDeleted')))) load()
     }
   }
 
   async function saveEntry() {
     const amt = parseFloat(editEntry.amount)
-    if (isNaN(amt) || amt <= 0) return setMsg('सही रकम डालो।')
+    if (isNaN(amt) || amt <= 0) return setMsg(tr('invalidAmount'))
     const ok = await run(
       () => editTransaction(editEntry.id, { amount: amt, reason: editEntry.reason.trim(), type: editEntry.type }),
-      'Entry बदल गई'
+      tr('entryUpdated')
     )
     if (ok) {
       setEditEntry(null)
@@ -151,21 +211,21 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
   async function saveCustomer() {
     const name = editCust.name.trim()
     const phone = editCust.phone.trim()
-    if (!name) return setMsg('ग्राहक का नाम डालो।')
-    if (phone && !/^[6-9]\d{9}$/.test(phone)) return setMsg('10 अंक का सही मोबाइल नंबर डालो।')
-    const ok = await run(() => editCustomer(c.id, { name, phone }), 'ग्राहक की जानकारी बदल गई')
+    if (!name) return setMsg(tr('customerNameRequired'))
+    if (phone && !/^[6-9]\d{9}$/.test(phone)) return setMsg(tr('invalidPhone'))
+    const ok = await run(() => editCustomer(c.id, { name, phone }), tr('customerUpdated'))
     if (ok) setEditCust(null)
   }
 
   async function saveDaily() {
     const amt = parseFloat(editDaily.amount)
-    if (isNaN(amt) || amt <= 0) return setMsg('रोज़ की सही रकम डालो।')
-    const ok = await run(() => editCustomer(c.id, { daily: { amount: amt, reason: editDaily.reason.trim() } }), 'रोज़ की entry सेट हो गई')
+    if (isNaN(amt) || amt <= 0) return setMsg(tr('dailyAmountInvalid'))
+    const ok = await run(() => editCustomer(c.id, { daily: { amount: amt, reason: editDaily.reason.trim() } }), tr('dailyEntrySaved'))
     if (ok) setEditDaily(null)
   }
 
   async function clearDaily() {
-    const ok = await run(() => editCustomer(c.id, { daily: null }), 'रोज़ की entry बंद कर दी')
+    const ok = await run(() => editCustomer(c.id, { daily: null }), tr('dailyEntryDisabled'))
     if (ok) setEditDaily(null)
   }
 
@@ -173,10 +233,10 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     const ok = await popup.confirm({
       tone: 'danger',
       icon: 'trash',
-      title: 'ग्राहक हटाओ',
-      message: `${c.name} और उसकी सारी entries हमेशा के लिए हट जाएँगी।`,
-      confirmText: 'हटाओ',
-      cancelText: 'रद्द करो'
+      title: tr('deleteCustomerTitle'),
+      message: tr('deleteCustomerConfirm', { name: c.name }),
+      confirmText: tr('deleteAction'),
+      cancelText: tr('cancelAction')
     })
     if (ok) onDelete(c.id)
   }
@@ -187,20 +247,20 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
         <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
           <View style={styles.top}>
             <TouchableOpacity onPress={onClose} style={styles.back} activeOpacity={0.7}>
-              <Text style={styles.backText}>← वापस</Text>
+              <Text style={styles.backText}>{`← ${tr('back')}`}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={[styles.head, shadow]}>
             <View style={{flexDirection:'row',alignItems:'center',gap:5}}><Text style={styles.name}>{c.name}</Text>{c.linked ? <Icon name="checkmark-circle" size={16} color={colors.milk}/> : null}</View>
-            <Text style={styles.phone}>{c.phone ? `${c.phone}` : 'मोबाइल नंबर जुड़ा नहीं है'}</Text>
+            <Text style={styles.phone}>{c.phone ? `${c.phone}` : tr('phoneNotLinked')}</Text>
             <Text style={[styles.bal, isOwe && { color: colors.alert }, isClear && { color: colors.milk }]}>{balText}</Text>
             <Text style={styles.sub}>
-              उधार {fmt(c.given)} · चुकाया {fmt(c.paid)} · {c.count} entry
+              {tr('creditTotalLabel')} {fmt(c.given)} · {tr('paidTotalLabel')} {fmt(c.paid)} · {c.count} {tr('entriesLabel')}
             </Text>
             {c.daily ? (
               <Text style={styles.sub}>
-                रोज़: {fmt(c.daily.amount)}{c.daily.reason ? ` · ${c.daily.reason}` : ''}
+                {tr('dailyLabel')}: {fmt(c.daily.amount)}{c.daily.reason ? ` · ${c.daily.reason}` : ''}
               </Text>
             ) : null}
           </View>
@@ -209,77 +269,77 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
 
           <View style={styles.actions}>
             <TouchableOpacity style={styles.act} onPress={() => remind('wa')} activeOpacity={0.8}>
-              <Text style={styles.actText}>WhatsApp याद दिलाओ</Text>
+              <Text style={styles.actText}>{tr('remindWhatsApp')}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.act} onPress={() => remind('sms')} activeOpacity={0.8}>
-              <Text style={styles.actText}>✉️ SMS भेजो</Text>
+              <Text style={styles.actText}>{tr('sendSms')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
-              onPress={() => sharePdfStatement(shopName, c, shown || [], RANGE_NAME[range]).catch(() => shareText(statementText(shopName, c, shown || [], RANGE_NAME[range])).catch(() => {}))}
+              onPress={openStatement}
               activeOpacity={0.8}
             >
-              <Text style={styles.actText}>📄 हिसाब PDF share करो</Text>
+              <Text style={styles.actText}>{tr('statementShare')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
               onPress={() => setEditCust({ name: c.name, phone: c.phone || '' })}
               activeOpacity={0.8}
             >
-              <Text style={styles.actText}>नाम / मोबाइल बदलो</Text>
+              <Text style={styles.actText}>{tr('editCustomerDetails')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
               onPress={() => setEditDaily({ amount: c.daily ? String(c.daily.amount) : '', reason: c.daily ? c.daily.reason : '' })}
               activeOpacity={0.8}
             >
-              <Text style={styles.actText}>रोज़ की entry {c.daily ? 'बदलो' : 'सेट करो'}</Text>
+              <Text style={styles.actText}>{c.daily ? tr('changeDailyEntry') : tr('setDailyEntry')}</Text>
             </TouchableOpacity>
           </View>
 
           {editCust && (
             <View style={[styles.form, shadow]}>
-              <Input label="ग्राहक का नाम" value={editCust.name} onChangeText={(v) => setEditCust({ ...editCust, name: v })} maxLength={60} />
+              <Input label={tr('customerNameLabel')} value={editCust.name} onChangeText={(v) => setEditCust({ ...editCust, name: v })} maxLength={60} />
               <Input
-                label="मोबाइल (खाली छोड़ो तो हट जाएगा)"
+                label={tr('phoneOptionalRemove')}
                 keyboardType="phone-pad"
                 maxLength={10}
                 value={editCust.phone}
                 onChangeText={(v) => setEditCust({ ...editCust, phone: v })}
               />
               <View style={styles.twoBtns}>
-                <Button title="रद्द" variant="ghost" onPress={() => setEditCust(null)} style={{ flex: 1 }} />
-                <Button title="सेव करो" icon="checkmark" onPress={saveCustomer} loading={busy} style={{ flex: 1 }} />
+                <Button title={tr('cancelAction')} variant="ghost" onPress={() => setEditCust(null)} style={{ flex: 1 }} />
+                <Button title={tr('saveAction')} icon="checkmark" onPress={saveCustomer} loading={busy} style={{ flex: 1 }} />
               </View>
             </View>
           )}
 
           {editDaily && (
             <View style={[styles.form, shadow]}>
-              <Text style={styles.sub}>जैसे दूधवाले के लिए: रोज़ 2 लीटर, ₹120। होम स्क्रीन पर एक tap में सबकी आज की entry लगेगी।</Text>
+              <Text style={styles.sub}>{tr('dailyEntryHelp')}</Text>
               <Input
-                label="रोज़ की रकम"
+                label={tr('dailyAmountLabel')}
                 prefix="₹"
                 keyboardType="numeric"
                 value={editDaily.amount}
                 onChangeText={(v) => setEditDaily({ ...editDaily, amount: v })}
               />
               <Input
-                label="वजह (ज़रूरी नहीं)"
-                placeholder="जैसे: दूध 2 लीटर"
+                label={tr('optionalReasonLabel')}
+                placeholder={tr('dailyReasonExample')}
                 value={editDaily.reason}
                 onChangeText={(v) => setEditDaily({ ...editDaily, reason: v })}
                 maxLength={60}
               />
               <View style={styles.twoBtns}>
-                <Button title="रद्द" variant="ghost" onPress={() => setEditDaily(null)} style={{ flex: 1 }} />
-                <Button title="सेव करो" icon="checkmark" onPress={saveDaily} loading={busy} style={{ flex: 1 }} />
+                <Button title={tr('cancelAction')} variant="ghost" onPress={() => setEditDaily(null)} style={{ flex: 1 }} />
+                <Button title={tr('saveAction')} icon="checkmark" onPress={saveDaily} loading={busy} style={{ flex: 1 }} />
               </View>
-              {c.daily ? <Button title="रोज़ की entry बंद करो" variant="ghost" onPress={clearDaily} style={{ marginTop: 10 }} /> : null}
+              {c.daily ? <Button title={tr('disableDailyEntry')} variant="ghost" onPress={clearDaily} style={{ marginTop: 10 }} /> : null}
             </View>
           )}
 
-          <Text style={styles.sec}>Entries</Text>
+          <Text style={styles.sec}>{tr('entriesSection')}</Text>
           <View style={styles.chips}>
             {RANGES.map((r) => (
               <TouchableOpacity
@@ -288,20 +348,35 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
                 onPress={() => setRange(r.key)}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.chipText, range === r.key && styles.chipTextOn]}>{r.label}</Text>
+                <Text style={[styles.chipText, range === r.key && styles.chipTextOn]}>{tr(r.labelKey)}</Text>
               </TouchableOpacity>
             ))}
+            <TouchableOpacity
+              style={[styles.chip, range === 'custom' && styles.chipOn]}
+              onPress={() => { setShowCustom((v) => !v); if (customRange) setRange('custom') }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.chipText, range === 'custom' && styles.chipTextOn]}>{tr('customDateRange')}</Text>
+            </TouchableOpacity>
           </View>
-          {range !== 'all' && shown ? (
+          {showCustom ? (
+            <View style={[styles.form, shadow]}>
+              <Input label={tr('dateFrom')} value={customFrom} onChangeText={setCustomFrom} placeholder="01/10/2026" keyboardType="numbers-and-punctuation" maxLength={10} />
+              <Input label={tr('dateTo')} value={customTo} onChangeText={setCustomTo} placeholder="31/10/2026" keyboardType="numbers-and-punctuation" maxLength={10} />
+              <Button title={tr('applyRange')} icon="checkmark" onPress={applyCustomRange} />
+            </View>
+          ) : null}
+          {range !== 'all' && stmt ? (
             <Text style={styles.rangeSum}>
-              {RANGE_NAME[range]}: उधार {fmt(rangeGiven)} · चुकाया {fmt(rangePaid)}
+              {tr(rangeName)}: {tr('openingBalanceLabel')} {fmt(stmt.opening)} · {tr('creditTotalLabel')} {fmt(stmt.given)} · {tr('paidTotalLabel')} {fmt(stmt.paid)} · {tr('closingBalanceLabel')} {fmt(stmt.closing)}
             </Text>
           ) : null}
+          {stmt && stmt.truncated && stmt.from === null ? <Text style={styles.rangeSum}>{tr('statementTruncated')}</Text> : null}
 
           {editEntry && (
             <View style={[styles.form, shadow]}>
               <Input
-                label="रुपये"
+                label={tr('amountLabelEdit')}
                 prefix="₹"
                 keyboardType="numeric"
                 value={editEntry.amount}
@@ -312,33 +387,33 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
                   style={[styles.typeBtn, editEntry.type === 'udhar' && styles.typeOwe]}
                   onPress={() => setEditEntry({ ...editEntry, type: 'udhar' })}
                 >
-                  <Text style={editEntry.type === 'udhar' ? styles.typeOn : styles.typeOff}>उधार दिया</Text>
+                  <Text style={editEntry.type === 'udhar' ? styles.typeOn : styles.typeOff}>{tr('giveCredit')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.typeBtn, editEntry.type === 'payment' && styles.typePaid]}
                   onPress={() => setEditEntry({ ...editEntry, type: 'payment' })}
                 >
-                  <Text style={editEntry.type === 'payment' ? styles.typeOn : styles.typeOff}>पैसे लिए</Text>
+                  <Text style={editEntry.type === 'payment' ? styles.typeOn : styles.typeOff}>{tr('receivePayment')}</Text>
                 </TouchableOpacity>
               </View>
               <Input
-                label="वजह (ज़रूरी नहीं)"
+                label={tr('optionalReasonLabel')}
                 value={editEntry.reason}
                 onChangeText={(v) => setEditEntry({ ...editEntry, reason: v })}
                 maxLength={60}
               />
               <View style={styles.twoBtns}>
-                <Button title="रद्द" variant="ghost" onPress={() => setEditEntry(null)} style={{ flex: 1 }} />
-                <Button title="सेव करो" icon="checkmark" onPress={saveEntry} loading={busy} style={{ flex: 1 }} />
+                <Button title={tr('cancelAction')} variant="ghost" onPress={() => setEditEntry(null)} style={{ flex: 1 }} />
+                <Button title={tr('saveAction')} icon="checkmark" onPress={saveEntry} loading={busy} style={{ flex: 1 }} />
               </View>
             </View>
           )}
 
           <View style={[styles.list, shadow]}>
             {!shown ? (
-              <Text style={styles.note}>लोड हो रहा है…</Text>
+              <Text style={styles.note}>{tr('entryLoading')}</Text>
             ) : shown.length === 0 ? (
-              <Text style={styles.note}>इस अवधि में कोई entry नहीं।</Text>
+              <Text style={styles.note}>{tr('noEntriesForPeriod')}</Text>
             ) : (
               shown.map((t, i) => {
                 const udhar = t.type === 'udhar'
@@ -351,10 +426,10 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
                   >
                     <View style={{ flex: 1 }}>
                       <Text style={styles.reason} numberOfLines={2}>
-                        {t.reason || (udhar ? 'उधार (वजह नहीं लिखी)' : 'पैसे मिले (वजह नहीं लिखी)')}
+                        {t.reason || (udhar ? tr('reasonMissingCredit') : tr('reasonMissingPayment'))}
                       </Text>
                       <Text style={styles.date}>
-                        {t.pending ? 'भेजना बाकी · ' : ''}{udhar ? 'उधार दिया' : 'पैसे लिए'} · {fmtDate(t.at)}
+                        {t.pending ? `${tr('pendingLabel')} · ` : ''}{udhar ? tr('entryCreditLabel') : tr('entryPaymentLabel')} · {fmtDate(t.at)}
                       </Text>
                     </View>
                     <Text style={[styles.amt, udhar ? { color: colors.alert } : { color: colors.milk }]}>
@@ -366,26 +441,26 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
               })
             )}
           </View>
-          <Text style={styles.hint}>किसी entry पर दबाओ — बदल या हटा सकते हो।</Text>
+          <Text style={styles.hint}>{tr('entryHistoryHint')}</Text>
 
           <View style={styles.bottom}>
             <TouchableOpacity
               style={styles.act}
               onPress={() =>
                 shareText(
-                  `${shopName || 'हमारी दुकान'} के "${BRAND_NAME}" app में अपना हिसाब देखो।\n` +
-                    `App खोलकर Login करो और ये कोड डालो: ${c.inviteCode}`
+                  tr('shareLedgerInvite', { shop: shopName || tr('defaultShopName'), brand: BRAND_NAME, code: c.inviteCode })
                 ).catch(() => {})
               }
               activeOpacity={0.8}
             >
-              <Text style={styles.actText}>{c.linked ? 'Account जुड़ा है' : `कोड ${c.inviteCode} भेजो`}</Text>
+              <Text style={styles.actText}>{c.linked ? tr('accountLinkedStatus') : tr('sendInviteCode', { code: c.inviteCode })}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.act, styles.del]} onPress={confirmDelete} activeOpacity={0.8}>
-              <Text style={[styles.actText, { color: colors.alert }]}>🗑 ग्राहक हटाओ</Text>
+              <Text style={[styles.actText, { color: colors.alert }]}>{`🗑 ${tr('deleteCustomerAction')}`}</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
+        <MessagePreview request={preview} onClose={() => setPreview(null)} actions={previewActions} />
         <PopupHost />
       </SafeAreaView>
     </Modal>
@@ -412,7 +487,7 @@ const makeStyles = (colors) => StyleSheet.create({
   form: { backgroundColor: colors.panel, borderRadius: radius.lg, padding: 16, marginBottom: 14 },
   twoBtns: { flexDirection: 'row', gap: 10 },
   sec: { fontSize: 17, fontWeight: '800', color: colors.milkDark, marginBottom: 8 },
-  chips: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { backgroundColor: colors.panel, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: colors.line },
   chipOn: { backgroundColor: colors.milk, borderColor: colors.milk },
   chipText: { color: colors.inkSoft, fontWeight: '700', fontSize: 12 },

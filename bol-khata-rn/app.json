@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Bol-khata",
+    "name": "Bol-Khata",
     "slug": "bol-khata",
-    "version": "1.13.2",
+    "version": "1.15.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -10,15 +10,14 @@
       "**/*"
     ],
     "android": {
-      "package": "com.vkhatabook.ledger",
+      "package": "com.bolkhata.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#2E6E5E",
         "monochromeImage": "./assets/monochrome-icon.png"
       },
       "permissions": [
-        "android.permission.READ_CONTACTS",
-        "android.permission.WRITE_CONTACTS"
+        "android.permission.READ_CONTACTS"
       ]
     },
     "ios": {

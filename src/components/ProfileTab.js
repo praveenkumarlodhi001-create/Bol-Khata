@@ -10,16 +10,18 @@ import { radius } from '../theme/colors'
 import { useTheme, useThemedStyles } from '../theme/ThemeContext'
 import { useT, LANGS } from '../i18n'
 import { useAuth } from '../context/AuthContext'
-import { updateProfileName, updatePassword, sendPhoneOtp, verifyPhoneOtp, sendAccountDeleteOtp, removeAccount, logout, authErrorMessage, uploadProfilePhoto, deleteProfilePhoto } from '../services/authService'
+import { updateProfileName, updatePassword, sendPhoneOtp, verifyPhoneOtp, logout, authErrorMessage, uploadProfilePhoto, deleteProfilePhoto } from '../services/authService'
 import ItemsCard from './ItemsCard'
 import SecurityCard from './SecurityCard'
+import DataSafetyCard from './DataSafetyCard'
+import DeleteAccountCard from './DeleteAccountCard'
 import NotifyCard from './NotifyCard'
 import QrModal from './QrModal'
 import Avatar from './Avatar'
 import Icon from './Icon'
 import { usePopup } from './Popup'
 
-export default function ProfileTab({pending=0,onSaveUpi,onData,onToast,onNotifyChanged}) {
+export default function ProfileTab({pending=0,summary=null,onSaveUpi,onData,onToast,onNotifyChanged}) {
  const {colors,styles}=useThemedStyles(makeStyles)
  const {mode,setMode,accent,setAccent}=useTheme()
  const {lang,setLang,tr}=useT()
@@ -32,10 +34,6 @@ export default function ProfileTab({pending=0,onSaveUpi,onData,onToast,onNotifyC
  const [otp,setOtp]=useState('')
  const [devOtp,setDevOtp]=useState('')
  const [phoneStep,setPhoneStep]=useState(false)
- const [deletePassword,setDeletePassword]=useState('')
- const [deleteOtp,setDeleteOtp]=useState('')
- const [deleteDevOtp,setDeleteDevOtp]=useState('')
- const [deleteOtpSent,setDeleteOtpSent]=useState(false)
  const [busy,setBusy]=useState(false)
  const [photoBusy,setPhotoBusy]=useState(false)
  const [error,setError]=useState('')
@@ -129,24 +127,13 @@ export default function ProfileTab({pending=0,onSaveUpi,onData,onToast,onNotifyC
   {user?.role !== 'buyer' ? <ItemsCard onToast={onToast}/> : null}
   {user?.role !== 'buyer' ? <NotifyCard onToast={onToast} onChanged={onNotifyChanged}/> : null}
   <SecurityCard onToast={onToast}/>
+  <DataSafetyCard onToast={onToast}/>
   <QrModal visible={showQr} onClose={()=>setShowQr(false)} upiId={user?.upiId} name={user?.name}/>
   {error ? <Text style={styles.error}>{error}</Text>:null}
   <View style={styles.card}>
    <Button title={tr('logout')} variant="ghost" icon="logout" onPress={async()=>{if(await popup.confirm({tone:'danger',icon:'logout',title:tr('logout'),message:tr('logout')+'?',confirmText:tr('logout')}))logout()}}/>
-   <View style={{height:10}}/>
-   <Text style={styles.meta}>{tr('deleteConfirm')}</Text>
-   {user?.email ? <>
-    <Input label={tr('confirmPassword')} value={deletePassword} onChangeText={setDeletePassword} secureTextEntry placeholder="••••••"/>
-    <Button title={tr('yesDelete')} tone="danger" icon="trash" loading={busy} onPress={async()=>{if(await popup.confirm({tone:'danger',icon:'trash',title:tr('delete'),message:tr('deleteConfirm'),confirmText:tr('yesDelete')}))run(async()=>{await removeAccount({password:deletePassword});setDeletePassword('')},tr('delete'))}}/>
-   </> : <>
-    {user?.phone ? <>
-     <Button title={deleteOtpSent ? tr('resendOtp') : tr('sendOtp')} loading={busy} onPress={()=>run(async()=>{const r=await sendAccountDeleteOtp();setDeleteDevOtp(r.devOtp||'');setDeleteOtpSent(true)},tr('sendOtp'))}/>
-     {deleteDevOtp ? <Text style={styles.meta}>Test OTP: {deleteDevOtp}</Text> : null}
-     <Input label="OTP" value={deleteOtp} onChangeText={setDeleteOtp} keyboardType="number-pad" maxLength={6} placeholder="6 digit OTP"/>
-     <Button title={tr('yesDelete')} tone="danger" icon="trash" loading={busy} onPress={async()=>{if(await popup.confirm({tone:'danger',icon:'trash',title:tr('delete'),message:tr('deleteConfirm'),confirmText:tr('yesDelete')}))run(async()=>{await removeAccount({otp:deleteOtp})},tr('delete'))}}/>
-    </> : <Text style={styles.error}>{tr('deleteNeedsPhone')}</Text>}
-   </>}
   </View>
+  <DeleteAccountCard customers={summary?.customers||0} pending={pending}/>
  </ScrollView>
 }
 function makeStyles(c){return StyleSheet.create({

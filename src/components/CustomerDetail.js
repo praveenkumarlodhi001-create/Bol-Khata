@@ -9,8 +9,10 @@ import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
 import { fmt, fmtDate } from '../utils/format'
-import { reminderText, statementText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
-import { sharePdfStatement } from '../utils/pdf'
+import { reminderText, statementText, receiptText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
+import { sharePdfStatement, shareReceiptPdf } from '../utils/pdf'
+import { buildStatement, withRunningBalance, parseDateInput, startOfDay, endOfDay } from '../utils/ledger'
+import MessagePreview from './MessagePreview'
 import { getHistory, editTransaction, deleteTransaction, editCustomer } from '../services/dataService'
 
 import { BRAND_NAME } from '../config/brand'
@@ -33,11 +35,16 @@ function sinceOf(days) {
 export default function CustomerDetail({ customer, shopName, upiId, onClose, onData, onDelete }) {
   const popup = usePopup()
   const { colors } = useTheme()
-  const { tr } = useT()
-  const rangeName = RANGES.find((item) => item.key === range)?.labelKey || 'rangeAllLabel'
+  const { tr, lang } = useT()
   const styles = makeStyles(colors)
   const [rows, setRows] = useState(null)
   const [range, setRange] = useState('all')
+  const rangeName = range === 'custom' ? 'rangeCustomLabel' : (RANGES.find((item) => item.key === range)?.labelKey || 'rangeAllLabel')
+  const [preview, setPreview] = useState(null) // message preview/edit overlay: reminder, receipt or statement
+  const [showCustom, setShowCustom] = useState(false)
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+  const [customRange, setCustomRange] = useState(null) // { from, to } in ms
   const [msg, setMsg] = useState('')
   const [editEntry, setEditEntry] = useState(null) // { id, amount, reason, type }
   const [editCust, setEditCust] = useState(null) // { name, phone }
@@ -62,17 +69,24 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     setEditEntry(null)
     setEditCust(null)
     setEditDaily(null)
+    setPreview(null)
+    setShowCustom(false)
+    setCustomFrom('')
+    setCustomTo('')
+    setCustomRange(null)
     setMsg('')
     if (id) load()
   }, [id, load])
 
-  const shown = useMemo(() => {
-    if (!rows) return null
+  // Everything below is derived from the real ledger rows, so statements and totals always agree with the entries.
+  const bounds = useMemo(() => {
+    if (range === 'custom' && customRange) return customRange
     const r = RANGES.find((x) => x.key === range)
-    if (!r.days) return rows
-    const since = sinceOf(r.days)
-    return rows.filter((t) => new Date(t.at).getTime() >= since)
-  }, [rows, range])
+    return r && r.days ? { from: sinceOf(r.days), to: null } : { from: null, to: null }
+  }, [range, customRange])
+  const stmt = useMemo(() => (rows && customer ? buildStatement(rows, customer, bounds) : null), [rows, customer, bounds])
+  const withBalance = useMemo(() => (rows && customer ? withRunningBalance(rows, customer.balance) : []), [rows, customer])
+  const shown = stmt ? stmt.rows : null
 
   if (!customer) return null
   const c = customer
@@ -80,8 +94,6 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
   const isClear = c.balance < 0
   const balText = isOwe ? `${fmt(c.balance)} ${tr('customerBalanceDue')}` : isClear ? `${fmt(Math.abs(c.balance))} ${tr('customerOverpaid')}` : tr('customerSettled')
 
-  const rangeGiven = (shown || []).filter((t) => t.type === 'udhar').reduce((s, t) => s + t.amount, 0)
-  const rangePaid = (shown || []).filter((t) => t.type === 'payment').reduce((s, t) => s + t.amount, 0)
 
   async function run(fn, okMsg) {
     setBusy(true)
@@ -99,28 +111,76 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     }
   }
 
+  // Reminders, receipts and statements always open an editable preview first; nothing is sent silently.
   function remind(kind) {
     if (!(c.balance > 0)) return setMsg(tr('customerNoOutstanding'))
-    const text = reminderText(shopName, c, upiId)
+    const text = reminderText(shopName, c, upiId, lang)
+    if (!text) return setMsg(tr('customerNoOutstanding'))
     if (!c.phone) setMsg(tr('customerPhoneNeeded'))
-    ;(kind === 'wa' ? sendWhatsApp(c.phone, text) : sendSms(c.phone, text)).catch(() => {})
+    setPreview({ title: tr('previewReminderTitle'), text, phone: c.phone, primary: kind === 'sms' ? 'sms' : 'whatsapp', requestNote: true })
+  }
+
+  function openStatement() {
+    if (!stmt) return
+    if (!stmt.consistent) return setMsg(tr('statementInconsistent'))
+    const label = range === 'custom' && customRange ? `${customFrom} – ${customTo}` : tr(rangeName)
+    setPreview({
+      title: tr('previewStatementTitle'),
+      text: statementText(shopName, c, stmt.rows, label, stmt, lang),
+      phone: c.phone,
+      primary: 'whatsapp',
+      requestNote: false,
+      pdf: () => sharePdfStatement(shopName, c, stmt.rows, label, stmt, lang)
+    })
+  }
+
+  function openReceipt(t) {
+    const tx = withBalance.find((x) => x.id === t.id) || t
+    setPreview({
+      title: tr('previewReceiptTitle'),
+      text: receiptText(shopName, c, tx, lang),
+      phone: c.phone,
+      primary: 'whatsapp',
+      requestNote: false,
+      pdf: () => shareReceiptPdf(shopName, c, tx, lang)
+    })
+  }
+
+  function applyCustomRange() {
+    const from = parseDateInput(customFrom)
+    const to = parseDateInput(customTo)
+    if (from === null || to === null) return setMsg(tr('dateInvalid'))
+    if (from > to) return setMsg(tr('dateOrder'))
+    setMsg('')
+    setCustomRange({ from: startOfDay(from), to: endOfDay(to) })
+    setRange('custom')
+  }
+
+  const previewActions = {
+    onWhatsApp: (text) => sendWhatsApp(c.phone, text),
+    onSms: (text) => sendSms(c.phone, text),
+    onShare: (text) => shareText(text)
   }
 
   async function openEntry(t) {
-    if (t.pending) return setMsg(tr('pendingEntryCannotEdit'))
     const udhar = t.type === 'udhar'
     const pick = await popup.choose({
       tone: udhar ? 'danger' : 'success',
       icon: udhar ? 'add-circle-outline' : 'checkmark-circle',
       title: `${udhar ? '+' : '−'}${fmt(t.amount)}`,
       message: t.reason || (udhar ? tr('giveCredit') : tr('receivePayment')),
-      options: [
-        { key: 'edit', label: tr('editAction'), icon: 'create-outline' },
-        { key: 'delete', label: tr('deleteAction'), icon: 'trash', tone: 'danger' }
-      ],
+      options: t.pending
+        ? [{ key: 'receipt', label: tr('receiptShare'), icon: 'card-outline' }] // a not-yet-synced entry can be shared but not edited
+        : [
+          { key: 'receipt', label: tr('receiptShare'), icon: 'card-outline' },
+          { key: 'edit', label: tr('editAction'), icon: 'create-outline' },
+          { key: 'delete', label: tr('deleteAction'), icon: 'trash', tone: 'danger' }
+        ],
       cancelText: tr('cancelAction')
     })
-    if (pick === 'edit') {
+    if (pick === 'receipt') {
+      openReceipt(t)
+    } else if (pick === 'edit') {
       setEditEntry({ id: t.id, amount: String(t.amount), reason: t.reason, type: t.type })
     } else if (pick === 'delete') {
       const ok = await popup.confirm({
@@ -216,10 +276,10 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
-              onPress={() => sharePdfStatement(shopName, c, shown || [], tr(rangeName)).catch(() => shareText(statementText(shopName, c, shown || [], tr(rangeName))).catch(() => {}))}
+              onPress={openStatement}
               activeOpacity={0.8}
             >
-              <Text style={styles.actText}>{tr('sharePdfStatement')}</Text>
+              <Text style={styles.actText}>{tr('statementShare')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
@@ -291,12 +351,27 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
                 <Text style={[styles.chipText, range === r.key && styles.chipTextOn]}>{tr(r.labelKey)}</Text>
               </TouchableOpacity>
             ))}
+            <TouchableOpacity
+              style={[styles.chip, range === 'custom' && styles.chipOn]}
+              onPress={() => { setShowCustom((v) => !v); if (customRange) setRange('custom') }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.chipText, range === 'custom' && styles.chipTextOn]}>{tr('customDateRange')}</Text>
+            </TouchableOpacity>
           </View>
-          {range !== 'all' && shown ? (
+          {showCustom ? (
+            <View style={[styles.form, shadow]}>
+              <Input label={tr('dateFrom')} value={customFrom} onChangeText={setCustomFrom} placeholder="01/10/2026" keyboardType="numbers-and-punctuation" maxLength={10} />
+              <Input label={tr('dateTo')} value={customTo} onChangeText={setCustomTo} placeholder="31/10/2026" keyboardType="numbers-and-punctuation" maxLength={10} />
+              <Button title={tr('applyRange')} icon="checkmark" onPress={applyCustomRange} />
+            </View>
+          ) : null}
+          {range !== 'all' && stmt ? (
             <Text style={styles.rangeSum}>
-              {tr(rangeName)}: {tr('creditTotalLabel')} {fmt(rangeGiven)} · {tr('paidTotalLabel')} {fmt(rangePaid)}
+              {tr(rangeName)}: {tr('openingBalanceLabel')} {fmt(stmt.opening)} · {tr('creditTotalLabel')} {fmt(stmt.given)} · {tr('paidTotalLabel')} {fmt(stmt.paid)} · {tr('closingBalanceLabel')} {fmt(stmt.closing)}
             </Text>
           ) : null}
+          {stmt && stmt.truncated && stmt.from === null ? <Text style={styles.rangeSum}>{tr('statementTruncated')}</Text> : null}
 
           {editEntry && (
             <View style={[styles.form, shadow]}>
@@ -385,6 +460,7 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
             </TouchableOpacity>
           </View>
         </ScrollView>
+        <MessagePreview request={preview} onClose={() => setPreview(null)} actions={previewActions} />
         <PopupHost />
       </SafeAreaView>
     </Modal>
@@ -411,7 +487,7 @@ const makeStyles = (colors) => StyleSheet.create({
   form: { backgroundColor: colors.panel, borderRadius: radius.lg, padding: 16, marginBottom: 14 },
   twoBtns: { flexDirection: 'row', gap: 10 },
   sec: { fontSize: 17, fontWeight: '800', color: colors.milkDark, marginBottom: 8 },
-  chips: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { backgroundColor: colors.panel, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: colors.line },
   chipOn: { backgroundColor: colors.milk, borderColor: colors.milk },
   chipText: { color: colors.inkSoft, fontWeight: '700', fontSize: 12 },

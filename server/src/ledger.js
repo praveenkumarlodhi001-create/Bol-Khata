@@ -1,4 +1,5 @@
-const { BRAND_NAME, isSupportedBackupApp } = require('./brand')
+const { BRAND_NAME } = require('./brand')
+const { BackupError, buildBackup, parseBackup, planRestore, describePreview, buildLedgerExport } = require('./backup')
 const crypto = require('crypto')
 const express = require('express')
 const mongoose = require('mongoose')
@@ -6,14 +7,13 @@ const rateLimit = require('express-rate-limit')
 const { User, Customer, Transaction, Item } = require('./models')
 const { hasPhotoFlag } = require('./photoFlags')
 const { parseLines, toRow } = require('./items')
+const { loadAndAnswer } = require('./assistant')
 
 const PHONE_RE = /^[6-9]\d{9}$/
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // 0/O, 1/I jaise confusing akshar nahi
 const MAX_AMOUNT = 10000000
 const HISTORY_LIMIT = 200
-const RESTORE_MAX_CUSTOMERS = 1000
-const RESTORE_MAX_TXNS = 20000
 
 const str = (v) => (typeof v === 'string' ? v : '')
 const money = (n) => Math.round((Number(n) || 0) * 100) / 100
@@ -189,6 +189,29 @@ function createLedger(requireAuth) {
   const restoreLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => fail(res, 429, 'rate_limited', 'बहुत बार कोशिश हो गई, थोड़ी देर बाद फिर करो।')
+  })
+
+  const previewLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => fail(res, 429, 'rate_limited', 'बहुत बार कोशिश हो गई, थोड़ी देर बाद फिर करो।')
+  })
+  const exportLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => fail(res, 429, 'rate_limited', 'बहुत बार कोशिश हो गई, थोड़ी देर बाद फिर करो।')
+  })
+
+  const assistantLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 30,
     standardHeaders: true,
     legacyHeaders: false,
     handler: (req, res) => fail(res, 429, 'rate_limited', 'बहुत बार कोशिश हो गई, थोड़ी देर बाद फिर करो।')
@@ -520,80 +543,146 @@ function createLedger(requireAuth) {
     }
   })
 
-  // Backup: poora khata ek chhote JSON me (c = grahak [naam, mobile], t = entries [grahak#, type, rakam, vajah, ms])
+  // ===== AI ledger assistant (Phase 6) =====
+  // Read-only questions about the signed-in shopkeeper's OWN ledger. The owner id comes from the verified token, never from the
+  // request body, and every number is calculated in assistant.js from real entries. The question text is not stored or logged.
+  router.post('/assistant/ask', assistantLimiter, sellerOnly, async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store')
+      const body = req.body || {}
+      if (typeof body.question !== 'string' || !body.question.trim()) return fail(res, 400, 'bad_question', 'सवाल खाली है।')
+      res.json(await loadAndAnswer({ Customer, Transaction }, toId(req.uid), body))
+    } catch (e) {
+      serverError(res, 'assistant', e)
+    }
+  })
+
+  // ===== Backup / restore / export (Phase 3) =====
+  // The pure logic (format, checksum, validation, plan) lives in backup.js; this file only talks to the database.
+
+  // Backup: poora khata ek chhote JSON me (v2: counts + checksum; v1 backups are still accepted by /restore)
   router.get('/backup', sellerOnly, async (req, res) => {
     try {
       const customers = await Customer.find({ ownerId: toId(req.uid) }).sort({ _id: 1 }).lean()
-      const index = new Map(customers.map((c, i) => [String(c._id), i]))
       const txns = customers.length
         ? await Transaction.find({ c: { $in: customers.map((c) => c._id) } }).sort({ d: 1 }).lean()
         : []
-      res.json({
-        v: 1,
-        app: BRAND_NAME,
-        at: new Date().toISOString(),
-        c: customers.map((c) => [c.name, c.phone || '']),
-        t: txns.map((t) => [index.get(String(t.c)), t.t, money(t.a), t.r || '', new Date(t.d).getTime(), ...(t.i && t.i.length ? [t.i.map((x) => [x.n, x.q, x.p, x.u || ''])] : [])])
-      })
+      res.json(buildBackup(customers, txns))
     } catch (e) {
       serverError(res, 'backup', e)
     }
   })
 
-  // Restore: backup se khata wapas laana. Jis grahak ki entries pehle se hain, uski entries dobara nahi jodte
-  // (taaki backup do baar daalne par double na ho). Naye / khali grahak me entries jud jaati hain.
+  // Which of the backup's customers does this shop already have, and do they already have entries?
+  async function loadExisting(ownerId, parsedCustomers) {
+    const names = parsedCustomers.map((c) => c.name)
+    const have = names.length ? await Customer.find({ ownerId, name: { $in: names } }).select('_id name').lean() : []
+    const withEntries = have.length ? new Set((await Transaction.distinct('c', { c: { $in: have.map((c) => c._id) } })).map(String)) : new Set()
+    return new Map(have.map((c) => [c.name, { hasEntries: withEntries.has(String(c._id)) }]))
+  }
+  const backupFail = (res, e) => (e instanceof BackupError ? fail(res, e.status, e.code, e.message) : null)
+
+  // Step 1 — look before you leap: validates the file and says exactly what a restore would do. Writes nothing.
+  router.post('/restore/preview', previewLimiter, sellerOnly, async (req, res) => {
+    try {
+      const parsed = parseBackup(req.body)
+      const plan = planRestore(parsed, await loadExisting(toId(req.uid), parsed.customers))
+      res.json(describePreview(parsed, plan))
+    } catch (e) {
+      if (backupFail(res, e)) return
+      serverError(res, 'restore preview', e)
+    }
+  })
+
+  // Step 2 — restore, only with the digest the preview returned ({ backup, confirm: { digest } }).
+  // A customer who already has entries is never touched (no duplicates, nothing overwritten or deleted).
+  // Each customer's entries are added all-or-nothing, so a failed attempt can be repeated safely.
   router.post('/restore', restoreLimiter, sellerOnly, async (req, res) => {
     const body = req.body || {}
-    if (body.v !== 1 || !isSupportedBackupApp(body.app) || !Array.isArray(body.c) || !Array.isArray(body.t))
-      return fail(res, 400, 'bad_backup', 'यह Bol-khata की backup file नहीं लगती।')
-    if (body.c.length > RESTORE_MAX_CUSTOMERS || body.t.length > RESTORE_MAX_TXNS)
-      return fail(res, 413, 'too_big', 'Backup बहुत बड़ी है।')
+    const digest = body.confirm && typeof body.confirm === 'object' ? body.confirm.digest : null
+    if (!body.backup || typeof digest !== 'string') return fail(res, 400, 'confirm_required', 'Restore से पहले preview देखकर confirm करना ज़रूरी है।')
     const ownerId = toId(req.uid)
     try {
-      const customers = []
-      for (const row of body.c) {
-        const name = Array.isArray(row) ? str(row[0]).trim() : ''
-        const phone = Array.isArray(row) ? str(row[1]).trim() : ''
-        if (!name || name.length > 60) return fail(res, 400, 'bad_backup', 'Backup में ग्राहक का नाम सही नहीं है।')
-        customers.push({ name, phone: PHONE_RE.test(phone) ? phone : '' })
-      }
-      const now = Date.now() + DAY_MS
-      const byCustomer = customers.map(() => [])
-      for (const row of body.t) {
-        if (!Array.isArray(row)) return fail(res, 400, 'bad_backup', 'Backup की कोई entry सही नहीं है।')
-        const [ci, t, a, r, d, rawItems] = row
-        const amount = money(a)
-        const reason = str(r).trim().slice(0, REASON_MAX)
-        if (!Number.isInteger(ci) || ci < 0 || ci >= customers.length || (t !== 0 && t !== 1) ||
-            typeof a !== 'number' || !(amount > 0) || amount > MAX_AMOUNT || !Number.isFinite(d) || d < 946684800000 || d > now)
-          return fail(res, 400, 'bad_backup', 'Backup की कोई entry सही नहीं है।')
-        let lines
-        if (rawItems !== undefined) {
-          const parsed = t === 0 && Array.isArray(rawItems)
-            ? parseLines(rawItems.map((x) => (Array.isArray(x) ? { name: x[0], qty: x[1], rate: x[2], unit: x[3] || undefined } : null)))
-            : { error: 'bad' }
-          if (parsed.error) return fail(res, 400, 'bad_backup', 'Backup की कोई entry सही नहीं है।')
-          lines = parsed.items
-        }
-        byCustomer[ci].push({ t, a: amount, r: reason || undefined, d: new Date(d), ...(lines ? { i: lines } : {}) })
-      }
+      const parsed = parseBackup(body.backup)
+      const given = Buffer.from(parsed.digest, 'hex')
+      const asked = Buffer.from(/^[a-f0-9]{64}$/i.test(digest) ? digest : '00', 'hex')
+      if (given.length !== asked.length || !crypto.timingSafeEqual(given, asked))
+        return fail(res, 409, 'preview_stale', 'Backup preview के बाद बदल गई है, दोबारा जाँच करो।')
 
-      let added = 0
-      let skipped = 0
-      for (let i = 0; i < customers.length; i++) {
-        const cust = await findOrCreateCustomer(ownerId, customers[i].name, customers[i].phone)
-        if (!byCustomer[i].length) continue
-        if (cust.count > 0) {
-          skipped += byCustomer[i].length
-          continue
+      const result = { added: 0, skipped: 0, customersAdded: 0, customersFilled: 0, customersSkipped: 0 }
+      await withLock(String(ownerId), async () => {
+        const plan = planRestore(parsed, await loadExisting(ownerId, parsed.customers))
+        const rowsOf = parsed.customers.map(() => [])
+        for (const t of parsed.txns) rowsOf[t.ci].push(t)
+        for (const p of plan.customers) {
+          if (p.status === 'skip') {
+            result.skipped += p.entries
+            result.customersSkipped++
+            continue
+          }
+          const c = parsed.customers[p.index]
+          const cust = await findOrCreateCustomer(ownerId, c.name, c.phone)
+          if (p.status === 'new') result.customersAdded++
+          const rows = rowsOf[p.index]
+          if (!rows.length) continue
+          // Last look at the live data (another phone may have added entries meanwhile).
+          if (await Transaction.exists({ c: cust._id })) {
+            result.skipped += rows.length
+            result.customersSkipped++
+            if (p.status === 'new') result.customersAdded--
+            continue
+          }
+          const docs = rows.map((x) => ({ _id: new mongoose.Types.ObjectId(), c: cust._id, t: x.t, a: x.a, r: x.r || undefined, d: new Date(x.d), ...(x.i ? { i: x.i } : {}) }))
+          try {
+            await Transaction.insertMany(docs, { ordered: true })
+          } catch (e) {
+            await Transaction.deleteMany({ _id: { $in: docs.map((d) => d._id) } }) // undo this customer's partial batch
+            await recompute(cust._id)
+            throw e
+          }
+          await recompute(cust._id)
+          result.added += rows.length
+          result.customersFilled++
         }
-        await Transaction.insertMany(byCustomer[i].map((x) => ({ ...x, c: cust._id })), { ordered: false })
-        await recompute(cust._id)
-        added += byCustomer[i].length
-      }
-      res.json({ added, skipped, ...(await ownerOverview(ownerId)) })
+      })
+      res.json({ ...result, ...(await ownerOverview(ownerId)) })
     } catch (e) {
+      if (backupFail(res, e)) return
       serverError(res, 'restore', e)
+    }
+  })
+
+  // Export: everything this account owns, readable (the app turns it into CSV). Sellers get their ledger and items,
+  // buyers get the accounts that are linked to them.
+  router.get('/export', exportLimiter, async (req, res) => {
+    try {
+      const user = await User.findById(req.uid).lean()
+      if (!user) return fail(res, 401, 'bad_token', 'Session खत्म हो गया, फिर से Login करो।')
+      const out = {
+        format: 'bol-khata-export-1',
+        app: BRAND_NAME,
+        exportedAt: new Date().toISOString(),
+        profile: { name: user.name || '', email: user.email || null, phone: user.phone || null, role: user.role || null, businessType: user.businessType || null, upiId: user.upiId || null, joinedAt: user.createdAt ? new Date(user.createdAt).toISOString() : null },
+        customers: [],
+        items: [],
+        accounts: []
+      }
+      if (user.role === 'seller') {
+        const customers = await Customer.find({ ownerId: user._id }).sort({ _id: 1 }).lean()
+        const txns = customers.length ? await Transaction.find({ c: { $in: customers.map((c) => c._id) } }).sort({ d: 1 }).lean() : []
+        out.customers = buildLedgerExport(customers, txns)
+        const items = await Item.find({ ownerId: user._id }).sort({ name: 1 }).lean()
+        out.items = items.map((i) => ({ name: i.name, unit: i.unit, price: i.price ?? null, active: !!i.active }))
+      } else if (user.role === 'buyer') {
+        const customers = await Customer.find(myAccountsFilter(user)).lean()
+        const owners = await User.find({ _id: { $in: customers.map((c) => c.ownerId) } }).select('name').lean()
+        const shop = new Map(owners.map((o) => [String(o._id), o.name || 'दुकान']))
+        const txns = customers.length ? await Transaction.find({ c: { $in: customers.map((c) => c._id) } }).sort({ d: 1 }).lean() : []
+        out.accounts = buildLedgerExport(customers, txns, { withOwner: true }).map(({ owner, ...row }) => ({ shopName: shop.get(owner) || 'दुकान', ...row }))
+      }
+      res.json(out)
+    } catch (e) {
+      serverError(res, 'export', e)
     }
   })
 

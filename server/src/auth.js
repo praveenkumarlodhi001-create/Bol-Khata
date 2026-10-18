@@ -476,9 +476,16 @@ function createAuth(cfg) {
     } catch (e) { console.error('delete/send-otp:', e.message); fail(res, 500, 'server', 'OTP भेजा नहीं जा पाया।') }
   })
 
-  router.delete('/account', requireAuth, async (req, res) => {
+  // Deleting an account is permanent: the app must send the typed word DELETE as well as the password / OTP.
+  const deleteLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+    handler: (req, res) => fail(res, 429, 'rate_limited', 'बहुत बार कोशिश हो गई, थोड़ी देर बाद फिर करो।')
+  })
+  router.delete('/account', requireAuth, deleteLimiter, async (req, res) => {
     const password = str(req.body && req.body.password)
     const code = str(req.body && req.body.otp).trim()
+    if (str(req.body && req.body.confirm).trim().toUpperCase() !== 'DELETE')
+      return fail(res, 400, 'confirm_text', 'Account delete करने के लिए DELETE लिखकर confirm करो।')
     try {
       const user = await User.findById(req.uid).select('+passwordHash')
       if (!user) return fail(res, 401, 'bad_token', 'Session खत्म हो गया।')
@@ -493,11 +500,12 @@ function createAuth(cfg) {
         if (given.length !== real.length || !crypto.timingSafeEqual(given, real)) return fail(res, 401, 'bad_password', 'OTP गलत है।')
         await Otp.deleteOne({ phone: user.phone })
       }
-      const { Customer, Transaction } = require('./models')
+      const { Customer, Transaction, Item } = require('./models')
       const customers = await Customer.find({ ownerId: req.uid }).select('_id')
       const ids = customers.map((c) => c._id)
       if (ids.length) await Transaction.deleteMany({ c: { $in: ids } })
       await Customer.deleteMany({ ownerId: req.uid })
+      await Item.deleteMany({ ownerId: req.uid }) // the shop's item catalogue is part of the account's data
       await Customer.updateMany({ linkedUserId: req.uid }, { $unset: { linkedUserId: '' } })
       await Otp.deleteMany({ phone: user.phone || '__no_phone__' })
       await User.deleteOne({ _id: req.uid })

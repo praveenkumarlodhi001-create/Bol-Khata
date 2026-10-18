@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { photoCacheKey } from './photoCache'
+import { removeLock } from './security'
 import { apiRequest, ApiError } from './api'
 
 // Login ab hamare apne backend (MongoDB) se hota hai — Firebase nahi.
@@ -169,17 +170,20 @@ export async function sendAccountDeleteOtp() {
   return apiRequest('/api/auth/account/delete/send-otp', { method: 'POST', token })
 }
 
-export async function removeAccount({ password = '', otp = '' } = {}) {
+export async function removeAccount({ password = '', otp = '', confirmText = '' } = {}) {
   const token = await readToken()
   const uid = currentUser?.id
-  await apiRequest('/api/auth/account', { method: 'DELETE', body: { password, otp }, token })
+  await apiRequest('/api/auth/account', { method: 'DELETE', body: { password, otp, confirm: confirmText }, token })
   // Remove this account's offline queue and cached ledger as well as auth/session data.
   if (uid) {
     await Promise.all([
       AsyncStorage.removeItem(`vk_outbox_${uid}`),
       AsyncStorage.removeItem(`vk_cache_${uid}`),
       AsyncStorage.removeItem(`vk_daily_${uid}`),
-      AsyncStorage.removeItem(photoCacheKey(uid))
+      AsyncStorage.removeItem(`vk_last_${uid}`),
+      AsyncStorage.removeItem(`vk_lastbackup_${uid}`),
+      AsyncStorage.removeItem(photoCacheKey(uid)),
+      removeLock(uid) // the app-lock PIN of the deleted account
     ]).catch(() => {})
   }
   await logout()

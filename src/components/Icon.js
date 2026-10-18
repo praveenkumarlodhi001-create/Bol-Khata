@@ -175,6 +175,17 @@ export default function Icon({ name, size = 24, color = '#000', cut: cutProp, st
         dot('d', 0.67, 0.55, 0.1)
       ]
       break
+    case 'chatbubble':
+    case 'chatbubble-outline':
+      parts = [
+        box('b', 0.08, 0.14, 0.84, 0.56, { borderWidth: t, borderColor: color, borderRadius: s * 0.16 }),
+        tri('t', 0.3, 0.7, 0.2, 'down', color),
+        dot('d1', 0.3, 0.42, 0.1, color), dot('d2', 0.5, 0.42, 0.1, color), dot('d3', 0.7, 0.42, 0.1, color)
+      ]
+      break
+    case 'send':
+      parts = [tri('s', 0.55, 0.5, 0.7, 'right', color), seg('l', 0.12, 0.5, 0.4, 0.5, color, t * 1.1)]
+      break
     case 'person':
       parts = [
         dot('h', 0.5, 0.3, 0.4),

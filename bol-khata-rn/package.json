@@ -1,12 +1,13 @@
 {
   "name": "bol-khata",
-  "version": "1.13.2",
+  "version": "1.16.0",
   "main": "index.js",
   "private": true,
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "ios": "expo run:ios"
+    "ios": "expo run:ios",
+    "test": "node tests/run.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
@@ -19,7 +20,9 @@
     "expo-image-manipulator": "~57.0.17",
     "expo-image-picker": "~57.0.17",
     "expo-linear-gradient": "~57.0.2",
+    "expo-print": "~57.0.2",
     "expo-secure-store": "~57.0.4",
+    "expo-sharing": "~57.0.23",
     "expo-speech-recognition": "^57.1.0",
     "expo-splash-screen": "~57.0.10",
     "expo-status-bar": "~57.0.1",
@@ -29,6 +32,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.20.0",
-    "babel-preset-expo": "~57.0.14"
+    "babel-preset-expo": "~57.0.14",
+    "esbuild": "^0.25.0"
   }
 }

@@ -226,27 +226,58 @@ test('V-Khatabook API', { skip: !URI && 'TEST_MONGODB_URI set nahi hai' }, async
     const owner = (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body
     const bk = await call('GET', '/api/backup', { token: owner.token })
     assert.equal(bk.status, 200)
-    assert.equal(bk.body.v, 1)
+    assert.equal(bk.body.v, 2)
     assert.equal(bk.body.app, 'Bol-khata')
     assert.equal(bk.body.t.length, 3)
+    assert.equal(bk.body.s.t, 3)
+    assert.match(bk.body.chk, /^[a-f0-9]{64}$/)
 
-    // doosre (khali) account me restore
+    // doosre (khali) account me: pehle preview (kuch likhta nahi), phir confirm ke saath restore
     const other = (await call('POST', '/api/auth/login', { body: { email: emailB, password: 'secret2' } })).body
-    const r1 = await call('POST', '/api/restore', { token: other.token, body: bk.body })
+    const pv = await call('POST', '/api/restore/preview', { token: other.token, body: bk.body })
+    assert.equal(pv.status, 200)
+    assert.equal(pv.body.plan.entriesToAdd, 3)
+    assert.equal(pv.body.plan.entriesToSkip, 0)
+    assert.equal((await call('GET', '/api/customers', { token: other.token })).body.customers.length, 0) // preview wrote nothing
+    // confirm ke bina restore nahi hota
+    assert.equal((await call('POST', '/api/restore', { token: other.token, body: bk.body })).status, 400)
+    assert.equal((await call('POST', '/api/restore', { token: other.token, body: { backup: bk.body, confirm: { digest: 'a'.repeat(64) } } })).status, 409)
+    const r1 = await call('POST', '/api/restore', { token: other.token, body: { backup: bk.body, confirm: { digest: pv.body.digest } } })
     assert.equal(r1.status, 200)
     assert.equal(r1.body.added, 3)
     assert.equal(r1.body.customers.find((c) => c.name === 'Ramu').balance, 300)
-    // Legacy V-Khatabook backups remain restorable for existing users.
-    const legacy = { ...bk.body, app: 'V-Khatabook' }
-    const legacyRestore = await call('POST', '/api/restore', { token: (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body.token, body: legacy })
+    // Legacy V-Khatabook v1 backups remain restorable for existing users.
+    const legacy = { v: 1, app: 'V-Khatabook', at: bk.body.at, c: bk.body.c, t: bk.body.t }
+    const ownerToken = (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body.token
+    const legacyPreview = await call('POST', '/api/restore/preview', { token: ownerToken, body: legacy })
+    assert.equal(legacyPreview.status, 200)
+    assert.equal(legacyPreview.body.legacy, true)
+    const legacyRestore = await call('POST', '/api/restore', { token: ownerToken, body: { backup: legacy, confirm: { digest: legacyPreview.body.digest } } })
     assert.equal(legacyRestore.status, 200)
+    assert.equal(legacyRestore.body.added, 0) // wahi khata: kuch double nahi
     // dobara daalne par double nahi hota
-    const r2 = await call('POST', '/api/restore', { token: other.token, body: bk.body })
+    const pv2 = await call('POST', '/api/restore/preview', { token: other.token, body: bk.body })
+    assert.equal(pv2.body.plan.entriesToAdd, 0)
+    const r2 = await call('POST', '/api/restore', { token: other.token, body: { backup: bk.body, confirm: { digest: pv2.body.digest } } })
     assert.equal(r2.body.added, 0)
     assert.equal(r2.body.skipped, 3)
-    // kharab backup reject
-    assert.equal((await call('POST', '/api/restore', { token: other.token, body: { v: 1, c: [['A', '']], t: [[5, 0, 10, '', Date.now()]] } })).status, 400)
-    assert.equal((await call('POST', '/api/restore', { token: other.token, body: { hello: 1 } })).status, 400)
+    assert.equal((await call('GET', '/api/customers', { token: other.token })).body.summary.given, r1.body.summary.given)
+    // kharab / badli hui / ajeeb backup reject (aur kuch nahi likhta)
+    const edited = JSON.parse(JSON.stringify(bk.body)); edited.t[0][2] = 9999
+    assert.equal((await call('POST', '/api/restore/preview', { token: other.token, body: edited })).body.code, 'backup_corrupt')
+    assert.equal((await call('POST', '/api/restore/preview', { token: other.token, body: { ...bk.body, v: 9 } })).body.code, 'backup_version')
+    assert.equal((await call('POST', '/api/restore/preview', { token: other.token, body: { v: 1, app: 'Bol-khata', c: [['A', '']], t: [[5, 0, 10, '', Date.now()]] } })).status, 400)
+    assert.equal((await call('POST', '/api/restore/preview', { token: other.token, body: { hello: 1 } })).status, 400)
+  })
+
+  await t.test('export: apna poora data, sirf apna', async () => {
+    const owner = (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body
+    const ex = await call('GET', '/api/export', { token: owner.token })
+    assert.equal(ex.status, 200)
+    assert.equal(ex.body.profile.email, emailA)
+    assert.equal(ex.body.profile.passwordHash, undefined)
+    assert.ok(ex.body.customers.length >= 1)
+    assert.equal((await call('GET', '/api/export')).status, 401)
   })
 
   await t.test('offline entry: wahi entry dobara aaye to ek hi baar judti hai', async () => {
@@ -409,9 +440,11 @@ test('V-Khatabook API', { skip: !URI && 'TEST_MONGODB_URI set nahi hai' }, async
     const customer = entry.body.customers.find((c) => c.name === 'Delete Customer')
     const delOtp = await call('POST', '/api/auth/account/delete/send-otp', { token })
     assert.equal(delOtp.status, 200)
-    const wrong = await call('DELETE', '/api/auth/account', { token, body: { otp: '000000' === delOtp.body.devOtp ? '000001' : '000000' } })
+    const wrong = await call('DELETE', '/api/auth/account', { token, body: { confirm: 'DELETE', otp: '000000' === delOtp.body.devOtp ? '000001' : '000000' } })
     assert.equal(wrong.status, 401)
-    const deleted = await call('DELETE', '/api/auth/account', { token, body: { otp: delOtp.body.devOtp } })
+    // typed DELETE word is required even with a correct OTP
+    assert.equal((await call('DELETE', '/api/auth/account', { token, body: { otp: delOtp.body.devOtp } })).status, 400)
+    const deleted = await call('DELETE', '/api/auth/account', { token, body: { confirm: 'DELETE', otp: delOtp.body.devOtp } })
     assert.equal(deleted.status, 200)
     assert.equal((await call('GET', '/api/customers', { token })).status, 401)
     assert.equal(await Customer.countDocuments({ _id: customer.id }), 0)

@@ -11,7 +11,7 @@ import { fmt } from '../utils/format'
 import { getItems, getLastEntries } from '../services/dataService'
 import { unitLabel } from '../data/catalog'
 
-const QUICK_REASONS = ['दूध', 'राशन', 'नकद', 'सब्ज़ी', 'दवाई']
+const QUICK_REASONS = { hi: ['दूध', 'राशन', 'नकद', 'सब्ज़ी', 'दवाई'], en: ['Milk', 'Groceries', 'Cash', 'Vegetables', 'Medicine'] }
 
 export default function ManualEntryForm({ onAdd, onImportContacts, customers = [] }) {
   const { colors } = useTheme()
@@ -26,7 +26,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
   const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(false)
   const [catalog, setCatalog] = useState([])
-  const [lines, setLines] = useState([]) // [{ name, unit, qty:'', rate:'' }]
+  const [lines, setLines] = useState([]) // Each item line stores a name, unit, quantity, and unit rate.
   const [last, setLast] = useState({})
   const [contactsOpen, setContactsOpen] = useState(false)
   const [contactsLoading, setContactsLoading] = useState(false)
@@ -58,10 +58,10 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
       setContactsLoading(true)
       const permission = await Contacts.requestPermissionsAsync()
       if (permission.status !== 'granted') {
-        Alert.alert('Contacts permission', 'कॉन्टैक्ट चुनने के लिए Contacts की अनुमति दें। आप चाहें तो नाम और मोबाइल नंबर manually भी भर सकते हैं।')
+        Alert.alert(tr('contactPermissionTitle'), tr('contactPermissionMessage'))
         return
       }
-      // Read every available page; a single pageSize can silently miss contacts on large address books.
+      // Read all pages to avoid omitting contacts from large address books.
       const allContacts = []
       let pageOffset = 0
       let hasNextPage = true
@@ -95,7 +95,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
       setSelectedContacts([])
       setContactsOpen(true)
     } catch (error) {
-      Alert.alert('Contacts unavailable', 'मोबाइल कॉन्टैक्ट नहीं पढ़ पाए। कृपया नाम और नंबर manually भरें।')
+      Alert.alert(tr('contactPermissionTitle'), tr('contactReadFailed'))
     } finally {
       setContactsLoading(false)
     }
@@ -119,7 +119,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
       setImportingContacts(true)
       const result = await onImportContacts(selectedContacts.map(({ name, phone }) => ({ name, phone })))
       if (result && result.ok) {
-        Alert.alert('Contacts import', `${result.added || 0} ग्राहक जोड़े गए।${result.skipped ? ` ${result.skipped} पहले से मौजूद थे।` : ''}`)
+        Alert.alert(tr('contactImportTitle'), `${tr('contactImportSuccess', { count: result.added || 0 })}${result.skipped ? ` ${tr('contactImportSkipped', { count: result.skipped })}` : ''}`)
         setContactsOpen(false)
         setSelectedContacts([])
         setMultiSelect(false)
@@ -193,7 +193,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
           />
           <TouchableOpacity style={styles.contactsButton} onPress={openDeviceContacts} disabled={contactsLoading} activeOpacity={0.8}>
             {contactsLoading ? <ActivityIndicator size="small" color={colors.milk} /> : <Icon name="person" size={18} color={colors.milk} />}
-            <Text style={styles.contactsButtonText}>{contactsLoading ? 'कॉन्टैक्ट लोड हो रहे हैं…' : 'मोबाइल Contacts से चुनें'}</Text>
+            <Text style={styles.contactsButtonText}>{contactsLoading ? tr('contactsLoading') : tr('chooseFromContacts')}</Text>
           </TouchableOpacity>
           {suggestions.length > 0 ? <View style={styles.chips}>{suggestions.map((c) => <TouchableOpacity key={c.id} style={styles.chip} onPress={() => pickCustomer(c)}><Text style={styles.chipText}>{c.name}</Text></TouchableOpacity>)}</View> : null}
           {lastForName ? (
@@ -256,7 +256,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
             error={errors.reason}
           />
           <View style={styles.chips}>
-            {QUICK_REASONS.map((r) => (
+            {(QUICK_REASONS[lang] || QUICK_REASONS.hi).map((r) => (
               <TouchableOpacity key={r} style={styles.chip} onPress={() => setReason(r)} activeOpacity={0.7}>
                 <Text style={styles.chipText}>{r}</Text>
               </TouchableOpacity>
@@ -280,16 +280,16 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
           <View style={styles.contactsModal}>
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>मोबाइल Contacts</Text>
-                <Text style={styles.modalSubtitle}>किसी संपर्क को चुनें; नाम और नंबर भर जाएंगे।</Text>
+                <Text style={styles.modalTitle}>{tr('contactsTitle')}</Text>
+                <Text style={styles.modalSubtitle}>{tr('contactsSubtitle')}</Text>
               </View>
-              <TouchableOpacity onPress={() => setContactsOpen(false)} accessibilityLabel="Close contacts" hitSlop={10}>
+              <TouchableOpacity onPress={() => setContactsOpen(false)} accessibilityLabel={tr('closeContactsLabel')} hitSlop={10}>
                 <Icon name="close" size={24} color={colors.ink} />
               </TouchableOpacity>
             </View>
             <TextInput
               style={styles.contactSearch}
-              placeholder="नाम या मोबाइल नंबर खोजें"
+              placeholder={tr('searchContacts')}
               placeholderTextColor={colors.inkSoft}
               value={contactQuery}
               onChangeText={setContactQuery}
@@ -302,7 +302,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
                 activeOpacity={0.8}
               >
                 <Icon name="square-outline" size={17} color={multiSelect ? '#FFFFFF' : colors.milk} />
-                <Text style={[styles.multiSelectText, multiSelect && styles.multiSelectTextActive]}>{multiSelect ? 'एक-एक चुनने पर लौटें' : 'एक साथ कई ग्राहक चुनें'}</Text>
+                <Text style={[styles.multiSelectText, multiSelect && styles.multiSelectTextActive]}>{multiSelect ? tr('switchToSingleSelect') : tr('selectMultipleCustomers')}</Text>
               </TouchableOpacity>
               {multiSelect ? (
                 <TouchableOpacity onPress={() => setSelectedContacts((current) => {
@@ -310,16 +310,16 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
                   const allVisibleSelected = filteredContacts.length > 0 && filteredContacts.every((item) => current.some((picked) => picked.id === item.id))
                   return allVisibleSelected ? current.filter((item) => !visibleIds.has(item.id)) : [...current.filter((item) => !visibleIds.has(item.id)), ...filteredContacts]
                 })}>
-                  <Text style={styles.selectAllText}>{filteredContacts.length > 0 && filteredContacts.every((item) => selectedContacts.some((picked) => picked.id === item.id)) ? 'दिख रहे हटाएँ' : 'दिख रहे सभी चुनें'}</Text>
+                  <Text style={styles.selectAllText}>{filteredContacts.length > 0 && filteredContacts.every((item) => selectedContacts.some((picked) => picked.id === item.id)) ? tr('deselectVisible') : tr('selectAllVisible')}</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
-            {multiSelect ? <Text style={styles.selectionCount}>{selectedContacts.length} संपर्क चुने गए · चुने हुए संपर्क ही Bol-Khata में भेजे जाएँगे</Text> : null}
+            {multiSelect ? <Text style={styles.selectionCount}>{tr('contactsSelected', { count: selectedContacts.length })}</Text> : null}
             <FlatList
               data={filteredContacts}
               keyExtractor={(item) => String(item.id)}
               keyboardShouldPersistTaps="handled"
-              ListEmptyComponent={<Text style={styles.noContacts}>{deviceContacts.length ? 'कोई संपर्क नहीं मिला।' : 'कोई मोबाइल नंबर वाला संपर्क नहीं मिला।'}</Text>}
+              ListEmptyComponent={<Text style={styles.noContacts}>{deviceContacts.length ? tr('noContactsMatch') : tr('noContactsWithPhone')}</Text>}
               renderItem={({ item }) => (
                 <TouchableOpacity style={styles.contactRow} onPress={() => multiSelect ? toggleSelectedContact(item) : chooseDeviceContact(item)} activeOpacity={0.7}>
                   <View style={styles.contactAvatar}><Text style={styles.contactAvatarText}>{item.name.trim().charAt(0).toUpperCase()}</Text></View>
@@ -336,7 +336,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
             {multiSelect ? (
               <TouchableOpacity style={[styles.importContactsButton, (!selectedContacts.length || importingContacts) && styles.importContactsButtonDisabled]} onPress={importSelectedContacts} disabled={!selectedContacts.length || importingContacts} activeOpacity={0.85}>
                 {importingContacts ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Icon name="person" size={19} color="#FFFFFF" />}
-                <Text style={styles.importContactsText}>{importingContacts ? 'ग्राहक जोड़े जा रहे हैं…' : `चुने हुए ${selectedContacts.length} ग्राहक इम्पोर्ट करें`}</Text>
+                <Text style={styles.importContactsText}>{importingContacts ? tr('addingCustomers') : tr('importSelectedCustomers', { count: selectedContacts.length })}</Text>
               </TouchableOpacity>
             ) : null}
           </View>

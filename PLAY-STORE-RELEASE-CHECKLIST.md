@@ -1,10 +1,10 @@
-# Play Store release checklist — Bol-Khata v1.12.3
+# Play Store release checklist — Bol-Khata v1.13.4
 
 ## Applied in this archive
 - Android package ID: `com.bolkhata.app`
-- iOS bundle identifier: `com.bolkhata.app`
-- Production API URL: `https://v-khatabook.onrender.com`
-- App version: `1.12.3`
+- iOS bundle identifier: `com.vkhatabook.ledger`
+- Production API URL: `https://bol-khata.onrender.com`
+- App version: `1.13.4`
 - EAS production profile builds an Android App Bundle (`.aab`) and auto-increments Android build number.
 
 ## Before publishing (must be checked by the owner)

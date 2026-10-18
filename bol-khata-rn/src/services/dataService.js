@@ -247,7 +247,9 @@ export async function getLocalView() {
 
 // ===== Malik (dukaan) =====
 // Entry turant phone me save hoti hai aur uska hisaab dikh jaata hai; server ko bhejna `syncNow()` karta hai.
-export async function addTransaction(name, amount, type, reason = '', phone = '', items = null) {
+// opId (optional) is a caller-chosen operation id: saving the same opId twice never creates a second entry,
+// so a retry after a failed or interrupted save (for example from the voice confirmation screen) cannot duplicate it.
+export async function addTransaction(name, amount, type, reason = '', phone = '', items = null, opId = null) {
   const uid = requireUid()
   let lines = null
   if (items && items.length) {
@@ -257,8 +259,13 @@ export async function addTransaction(name, amount, type, reason = '', phone = ''
     amount = c.total
   }
   const v = validateEntry(name, amount, type, reason, phone)
-  const item = { k: newId(), ...v, ...(lines ? { items: lines } : {}), at: new Date().toISOString() }
-  await locked(async () => writeQueue(uid, [...(await readQueue(uid)), item]))
+  const k = typeof opId === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(opId) ? opId : newId()
+  const item = { k, ...v, ...(lines ? { items: lines } : {}), at: new Date().toISOString() }
+  await locked(async () => {
+    const queue = await readQueue(uid)
+    if (queue.some((q) => q.k === k)) return // this operation is already queued
+    await writeQueue(uid, [...queue, item])
+  })
   await rememberLast(uid, v, lines)
   return getLocalView()
 }
@@ -362,9 +369,27 @@ export const editCustomer = (customerId, patch) => viaServer(`/api/customers/${c
 // pichhle N din (1 = aaj) -> { given, paid, count, daily: [{ day, given, paid, count }] }
 export const getReport = (days) => call(`/api/report?days=${days}`)
 
-export const getBackup = () => call('/api/backup')
-// -> { added, skipped, customers, summary }
-export const restoreBackup = (backup) => viaServer('/api/restore', { method: 'POST', body: backup })
+// ---- Backup / restore / export (Phase 3) ----
+// Backup text is made by the server (v2: counts + checksum); older v1 backups can still be restored.
+export const getBackup = () => call('/api/backup', { timeoutMs: WRITE_TIMEOUT_MS })
+// Step 1: the server checks the backup and says what a restore would do. Nothing is written.
+// -> { digest, version, legacy, backupAt, backup:{customers,entries,given,paid,from,to}, plan:{…}, customers:[…], warnings:{…} }
+export const previewRestore = (backup) => call('/api/restore/preview', { method: 'POST', body: backup, timeoutMs: WRITE_TIMEOUT_MS })
+// Step 2: restore only what was previewed (digest). Existing customers' entries are never changed.
+// -> { added, skipped, customersAdded, customersFilled, customersSkipped, customers, summary }
+export const restoreBackup = (backup, digest) =>
+  viaServer('/api/restore', { method: 'POST', body: { backup, confirm: { digest } }, timeoutMs: 2 * WRITE_TIMEOUT_MS })
+// Everything this account owns, readable (the app turns it into CSV)
+export const getExport = () => call('/api/export', { timeoutMs: WRITE_TIMEOUT_MS })
+
+// When was the last backup shared from this phone? (tiny note only — never the backup itself)
+const bKey = (uid) => `vk_lastbackup_${uid}`
+export async function noteBackupDone(info) {
+  try { await AsyncStorage.setItem(bKey(requireUid()), JSON.stringify({ at: new Date().toISOString(), customers: info.customers || 0, entries: info.entries || 0 })) } catch (e) { /* only a reminder */ }
+}
+export async function getLastBackup() {
+  try { return (await readJson(bKey(requireUid()), null)) || null } catch (e) { return null }
+}
 
 // ===== Seller ka catalog (items) =====
 export const getItems = () => call('/api/items').then((r) => r.items)

@@ -4,13 +4,13 @@ import { fmt, fmtDate } from '../utils/format'
 import { useT } from '../i18n'
 import { unitLabel } from '../data/catalog'
 
-// Ek grahak ki entries — har entry ke saath uski वजह साफ़ दिखती है.
+// Displays each customer transaction with its description and amount.
 export default function TransactionHistory({ items }) {
   const { colors } = useTheme()
-  const { lang } = useT()
+  const { lang, tr } = useT()
   const styles = makeStyles(colors)
-  if (!items) return <Text style={styles.note}>लोड हो रहा है…</Text>
-  if (items.length === 0) return <Text style={styles.note}>अभी कोई entry नहीं।</Text>
+  if (!items) return <Text style={styles.note}>{tr('entryLoading')}</Text>
+  if (items.length === 0) return <Text style={styles.note}>{tr('noEntriesYet')}</Text>
   return (
     <View>
       {items.map((t) => {
@@ -19,13 +19,13 @@ export default function TransactionHistory({ items }) {
           <View key={t.id} style={styles.row}>
             <View style={{ flex: 1 }}>
               <Text style={styles.reason} numberOfLines={2}>
-                {t.reason ? t.reason : isUdhar ? 'Credit (no reason provided)' : 'Payment (no reason provided)'}
+                {t.reason ? t.reason : isUdhar ? tr('reasonMissingCredit') : tr('reasonMissingPayment')}
               </Text>
               {t.items && t.items.length ? t.items.map((x, i) => (
                 <Text key={i} style={styles.item}>• {x.name} — {x.qty}{x.unit ? ' ' + unitLabel(x.unit, lang) : ''} × {fmt(x.rate)} = {fmt(x.amount)}</Text>
               )) : null}
               <Text style={styles.date}>
-                {isUdhar ? 'Credit given' : 'Payment received'} · {fmtDate(t.at)}
+                {isUdhar ? tr('entryCredit') : tr('entryPayment')} · {fmtDate(t.at)}
               </Text>
             </View>
             <Text style={[styles.amt, isUdhar ? styles.udhar : styles.paid]}>

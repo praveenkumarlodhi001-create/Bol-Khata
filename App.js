@@ -32,6 +32,7 @@ import BackupCard from './src/components/BackupCard'
 import DailyCard from './src/components/DailyCard'
 import UpiCard from './src/components/UpiCard'
 import ProfileTab from './src/components/ProfileTab'
+import AssistantTab from './src/components/AssistantTab'
 import TabIcon from './src/components/TabIcon'
 import { PopupProvider, usePopup } from './src/components/Popup'
 import RoleChoiceScreen from './src/screens/RoleChoiceScreen'
@@ -71,7 +72,7 @@ function Dashboard() {
   const { user } = useAuth()
   const isBuyer = user?.role === 'buyer' // grahak ke paas dukaan ka hisaab/sync nahi hota
   const homeTab = isBuyer ? 'mine' : 'shop'
-  const [tab, setTab] = useState(homeTab) // shop | mine | profile
+  const [tab, setTab] = useState(homeTab) // shop | mine | ask | profile
   const [reduceMotion, setReduceMotion] = useState(false)
   const [data, setData] = useState({ customers: [], summary: null })
   const [loading, setLoading] = useState(true)
@@ -181,9 +182,9 @@ function Dashboard() {
   }
 
   // true = save ho gaya, false = fail (form tab apna data bachakar rakhta hai)
-  async function handleAdd(name, amount, type, reason = '', phone = '', items = null) {
+  async function handleAdd(name, amount, type, reason = '', phone = '', items = null, opId = null) {
     try {
-      setData(await addTransaction(name, amount, type, reason, phone, items)) // phone me turant save, net ho ya na ho
+      setData(await addTransaction(name, amount, type, reason, phone, items, opId)) // phone me turant save, net ho ya na ho
       showToast(tr('savedToast', { name }), 'celebrate')
       if (!reduceMotion) { setSavedBurst(true); burstScale.setValue(0.4); burstOpacity.setValue(1); Animated.sequence([Animated.spring(burstScale, { toValue: 1.15, useNativeDriver: true }), Animated.timing(burstScale, { toValue: 1, duration: 120, useNativeDriver: true }), Animated.delay(260), Animated.timing(burstOpacity, { toValue: 0, duration: 180, useNativeDriver: true })]).start(({ finished }) => { if (finished) setSavedBurst(false) }) }
       runSync(true) // server ko bhejna peeche chalta hai
@@ -285,6 +286,7 @@ function Dashboard() {
         style={{ flex: 1 }}
         contentContainerStyle={styles.wrap}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.milk} />}
       >
         <View style={styles.topBar}>
@@ -355,10 +357,12 @@ function Dashboard() {
               </>
             )}
           </>
+        ) : tab === 'ask' && !isBuyer ? (
+          <AssistantTab pending={data.pending || 0} />
         ) : tab === 'mine' ? (
           <><ReportCard version={reportVersion} /><MyAccounts refreshKey={refreshKey} onToast={showToast} /></>
         ) : (
-          <ProfileTab pending={data.pending || 0} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} />
+          <ProfileTab pending={data.pending || 0} summary={data.summary} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} />
         )}
 
         {tab !== 'profile' ? <Text style={styles.footer}>{tr('footer')}</Text> : null}
@@ -382,7 +386,7 @@ function Dashboard() {
             </View>
             {toast ? <Animated.View style={[styles.sheetToast, toast.kind === 'err' && styles.toastErr, shadow, { opacity: toastProgress, transform: [{ translateY: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }] }]}><View style={styles.toastRow}><Animated.View style={{ transform: [{ scale: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }] }}><Icon name={toast.kind === 'err' ? 'alert-circle-outline' : 'checkmark-circle'} size={20} color="#FFFFFF" cut={toast.kind === 'err' ? colors.alert : colors.milkDark} /></Animated.View><Text style={[styles.toastText, { flexShrink: 1 }]}>{toast.text}</Text></View></Animated.View> : null}
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
-              <VoiceEntry onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
+              <VoiceEntry customers={data.customers} onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
               <ManualEntryForm customers={data.customers} onImportContacts={handleImportContacts} onAdd={async (...args) => { const ok = await handleAdd(...args); if (ok) setShowEntry(false); return ok }} />
               <DailyCard customers={data.customers} onApply={async (...args) => { const ok = await handleDaily(...args); if (ok) setShowEntry(false); return ok }} />
             </ScrollView>
@@ -395,8 +399,9 @@ function Dashboard() {
         {[
           { key: 'shop', label: tr('shopTab'), icon: 'home' },
           { key: 'mine', label: tr('mineTab'), icon: 'wallet' },
+          { key: 'ask', label: tr('p6Tab'), icon: 'chatbubble' },
           { key: 'profile', label: tr('profile'), icon: 'person' }
-        ].filter((item) => !(isBuyer && item.key === 'shop')).map((item) => (
+        ].filter((item) => !(isBuyer && (item.key === 'shop' || item.key === 'ask'))).map((item) => (
           <PressScale key={item.key} style={styles.bottomTabWrap} innerStyle={styles.bottomTab} onPress={() => setTab(item.key)} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.key }} hitSlop={6}>
             <View style={[styles.tabIndicator, tab === item.key && styles.tabIndicatorOn]} />
             <Animated.View style={{ transform: [{ scale: tab === item.key ? tabIconScale : 1 }] }}><TabIcon name={item.icon} size={26} color={tab === item.key ? colors.milk : colors.inkSoft} cut={colors.panel} /></Animated.View>
