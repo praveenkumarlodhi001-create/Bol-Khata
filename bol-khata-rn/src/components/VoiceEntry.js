@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient'
 import Icon from './Icon'
 import { parseHindiSpeech, matchCustomers, norm } from '../services/parseHindiSpeech'
 import { draftProblem } from '../services/voiceDraft'
+import { ensurePermission, openAppSettings } from '../utils/permissions'
 import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
@@ -242,19 +243,11 @@ export default function VoiceEntry({ onAdd, customers = [] }) {
     setStarting(true)
     triedOnDevice.current = false
     try {
-      let permission = typeof ExpoSpeechRecognitionModule.getPermissionsAsync === 'function'
-        ? await ExpoSpeechRecognitionModule.getPermissionsAsync()
-        : null
-      if (!permission?.granted) {
-        if (permission && permission.canAskAgain === false && permission.status === 'denied') {
-          busyRef.current = false; setStarting(false); fail('micDeniedForever'); return
-        }
-        permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync()
-        if (!permission?.granted) {
-          busyRef.current = false; setStarting(false)
-          fail(permission?.canAskAgain === false ? 'micDeniedForever' : 'micPermission')
-          return
-        }
+      const permission = await ensurePermission(ExpoSpeechRecognitionModule)
+      if (!permission.granted) {
+        busyRef.current = false; setStarting(false)
+        fail(permission.blocked ? 'micDeniedForever' : 'micPermission')
+        return
       }
       if (typeof ExpoSpeechRecognitionModule.isRecognitionAvailable === 'function' && !ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
         busyRef.current = false; setStarting(false); fail('speechUnavailableOnDevice'); return
@@ -337,7 +330,7 @@ export default function VoiceEntry({ onAdd, customers = [] }) {
         <View accessibilityRole="alert">
           <Text style={styles.error}>{tr(error)}</Text>
           {error === 'micDeniedForever' ? (
-            <TouchableOpacity style={styles.settingsBtn} onPress={() => Linking.openSettings().catch(() => {})} accessibilityRole="button">
+            <TouchableOpacity style={styles.settingsBtn} onPress={openAppSettings} accessibilityRole="button">
               <Text style={styles.settingsText}>{tr('openSettings')}</Text>
             </TouchableOpacity>
           ) : null}

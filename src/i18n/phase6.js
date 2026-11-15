@@ -3,9 +3,9 @@
 // (tests/phase6.test.js runs every one of them through the server's assistant).
 export const PHASE6 = {
   hi: {
-    p6Tab: 'सहायक',
-    p6Title: 'हिसाब सहायक',
-    p6Intro: 'अपने खाते के बारे में पूछिए — जैसे “सबसे ज़्यादा बकाया किसका है?”। जवाब सिर्फ़ आपकी असली entries से गिनकर आता है।',
+    p6Tab: 'पूछो',
+    p6Title: 'हिसाब पूछो',
+    p6Intro: 'अपने खाते के बारे में कुछ भी पूछिए — जैसे “सबसे ज़्यादा बकाया किसका है?”। जवाब आपकी असली एंट्री से ही आता है।',
     p6Privacy: 'आपका सवाल और जवाब सिर्फ़ आपके खाते से बनते हैं, किसी दूसरे के साथ साझा नहीं होते और सहेजे नहीं जाते। सहायक सिर्फ़ देखकर बताता है — कुछ जोड़ता, बदलता या हटाता नहीं।',
     p6Placeholder: 'अपना सवाल लिखें…',
     p6Send: 'भेजें',
@@ -31,9 +31,9 @@ export const PHASE6 = {
     p6Pending: 'ध्यान दें: {n} entries अभी server तक नहीं पहुँची हैं, इसलिए जवाब में वे शामिल नहीं हैं।'
   },
   en: {
-    p6Tab: 'Assistant',
-    p6Title: 'Ledger assistant',
-    p6Intro: 'Ask about your ledger — for example “Who owes the most?”. Answers are counted from your real entries only.',
+    p6Tab: 'Ask',
+    p6Title: 'Ask your khata',
+    p6Intro: 'Ask anything about your khata — for example “Who owes the most?”. Answers come only from your real entries.',
     p6Privacy: 'Your question and the answer are built only from your own ledger, are not shared with anyone and are not saved. The assistant only looks things up — it never adds, changes or deletes anything.',
     p6Placeholder: 'Type your question…',
     p6Send: 'Send',

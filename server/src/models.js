@@ -6,6 +6,7 @@ const userSchema = new mongoose.Schema(
     name: { type: String, trim: true, maxlength: 60, default: '' },
     role: { type: String, enum: ['seller', 'buyer'], default: undefined },
     roleChosenAt: { type: Date, default: null },
+    activeMode: { type: String, enum: ['seller', 'buyer'], default: null },
     businessType: { type: String, enum: ['kirana', 'dairy', 'produce', 'medical', 'tea_snacks', 'hardware', 'clothing', 'other'], default: null },
     email: { type: String, trim: true, lowercase: true, maxlength: 120, unique: true, sparse: true },
     phone: { type: String, trim: true, unique: true, sparse: true },
@@ -38,7 +39,7 @@ const Otp = mongoose.model('Otp', otpSchema)
 // ownerId      : jis dukaan-malik (User) ke khate me ye grahak hai
 // linkedUserId : grahak ne invite code se apna account jod liya ho to uska User id
 // phone        : malik ne grahak ka number daala ho to us number se OTP login karne wala grahak apne aap jud jaata hai
-// given/paid/count/lastAt : transactions ka jod. Har entry jodne/badalne/hatane ke baad transactions se dobara
+// given/paid/count/lastAt/lastPaidAt : transactions ka jod. Har entry jodne/badalne/hatane ke baad transactions se dobara
 //                           nikala jaata hai (ledger.js: recompute), isliye kabhi galat nahi rehta aur har baar
 //                           saari entries padhni nahi padti.
 const customerSchema = new mongoose.Schema(
@@ -52,6 +53,12 @@ const customerSchema = new mongoose.Schema(
     paid: { type: Number, default: 0 },
     count: { type: Number, default: 0 },
     lastAt: { type: Date },
+    // aakhri payment ka samay (sirf payment entries se; recompute bharta hai). Purane grahak me nahi hota (undefined).
+    lastPaidAt: { type: Date },
+    // "kal dunga": grahak ne is din (IST, YYYY-MM-DD) tak ka vaada kiya. Baaki poora chukne par hata diya jaata hai.
+    promiseAt: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    // grahak ko reminder kis bhasha me bhejna hai (khaali = dukaan ki bhasha)
+    lang: { type: String, enum: ['hi', 'en'] },
     // roz ki fixed entry (jaise doodh): da = rakam, dr = vajah. Dono na ho to is grahak ki roz ki entry nahi hai.
     da: { type: Number },
     dr: { type: String, trim: true, maxlength: 60 }

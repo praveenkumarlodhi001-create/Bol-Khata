@@ -24,6 +24,8 @@ const TXT = {
     shop: 'हमारी दुकान',
     greet: (name) => `नमस्ते ${name} जी,`,
     due: (shop, amount) => `${shop} में आपका ${amount} बकाया है। कृपया जब सुविधा हो चुका दीजिए।`,
+    dueDirect: (shop, amount) => `${shop} में आपका ${amount} काफ़ी दिन से बकाया है। कृपया आज या कल तक चुका दीजिए।`,
+    dueFinal: (shop, amount) => `आख़िरी याद: ${shop} में आपका ${amount} अब भी बकाया है। कृपया आज ही चुका दीजिए, या बता दीजिए कि कब तक दे पाएँगे।`,
     payVia: 'UPI से भुगतान का लिंक',
     ignore: 'अगर आप पहले ही भुगतान कर चुके हैं तो कृपया हमें बता दीजिए।',
     thanks: 'धन्यवाद 🙏',
@@ -39,6 +41,8 @@ const TXT = {
     shop: 'our shop',
     greet: (name) => `Hello ${name},`,
     due: (shop, amount) => `You have an outstanding balance of ${amount} at ${shop}. Please pay when convenient.`,
+    dueDirect: (shop, amount) => `Your balance of ${amount} at ${shop} has been pending for a while. Please pay by today or tomorrow.`,
+    dueFinal: (shop, amount) => `Final reminder: your balance of ${amount} at ${shop} is still pending. Please pay today, or tell us when you can.`,
     payVia: 'Pay via UPI',
     ignore: 'If you have already paid, please let us know.',
     thanks: 'Thank you 🙏',
@@ -62,13 +66,23 @@ export function balanceLine(T, balance, label) {
 
 // Reminder is a polite REQUEST to pay. The amount always comes from the customer's real balance; with no
 // outstanding balance there is nothing to remind about, so the text is empty.
-export function reminderText(shopName, customer, upiId, lang = 'hi') {
+// tone: 'soft' (naram, pehle jaisa) | 'direct' (seedha) | 'final' (aakhri yaad). Anjaan tone naram maana jaata hai.
+export const REMINDER_TONES = ['soft', 'direct', 'final']
+export function reminderText(shopName, customer, upiId, lang = 'hi', tone = 'soft') {
   const T = textsFor(lang)
   if (!customer || !(customer.balance > 0)) return ''
   const shop = shopName || T.shop
   const link = payLink({ upiId, shopName, amount: customer.balance })
   const pay = link ? `\n💳 ${T.payVia}: ${link}\n(UPI ID: ${upiId})` : ''
-  return `${T.greet(customer.name)}\n${T.due(shop, fmt(customer.balance))}${pay}\n${T.ignore}\n${T.thanks}\n— ${BRAND_NAME}`
+  const due = tone === 'direct' ? T.dueDirect : tone === 'final' ? T.dueFinal : T.due
+  return `${T.greet(customer.name)}\n${due(shop, fmt(customer.balance))}${pay}\n${T.ignore}\n${T.thanks}\n— ${BRAND_NAME}`
+}
+
+// Teeno tone ke text ek saath (preview me tone badalne ke liye). { soft, direct, final }
+export function reminderTexts(shopName, customer, upiId, lang = 'hi') {
+  const out = {}
+  for (const t of REMINDER_TONES) out[t] = reminderText(shopName, customer, upiId, lang, t)
+  return out
 }
 
 // summary = buildStatement(...) from utils/ledger.js (opening, given, paid, closing, rows). rows are newest first.

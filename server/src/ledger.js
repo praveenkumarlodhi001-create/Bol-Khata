@@ -8,6 +8,7 @@ const { User, Customer, Transaction, Item } = require('./models')
 const { hasPhotoFlag } = require('./photoFlags')
 const { parseLines, toRow } = require('./items')
 const { loadAndAnswer } = require('./assistant')
+const { istWeekStart, validPromiseDay, validLang, lastPaidOps } = require('./collect')
 
 const PHONE_RE = /^[6-9]\d{9}$/
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/
@@ -65,14 +66,16 @@ async function recompute(customerId) {
         given: { $sum: { $cond: [{ $eq: ['$t', TYPE.udhar] }, '$a', 0] } },
         paid: { $sum: { $cond: [{ $eq: ['$t', TYPE.payment] }, '$a', 0] } },
         count: { $sum: 1 },
-        lastAt: { $max: '$d' }
+        lastAt: { $max: '$d' },
+        lastPaidAt: { $max: { $cond: [{ $eq: ['$t', TYPE.payment] }, '$d', null] } } // null ignore hota hai
       }
     }
   ])
-  await Customer.updateOne(
-    { _id: customerId },
-    { $set: { given: money(r && r.given), paid: money(r && r.paid), count: (r && r.count) || 0, lastAt: (r && r.lastAt) || null } }
-  )
+  const given = money(r && r.given)
+  const paid = money(r && r.paid)
+  const update = { $set: { given, paid, count: (r && r.count) || 0, lastAt: (r && r.lastAt) || null, lastPaidAt: (r && r.lastPaidAt) || null } }
+  if (given - paid <= 0.005) update.$unset = { promiseAt: '' } // poora chuk gaya: vaada ab zaroori nahi
+  await Customer.updateOne({ _id: customerId }, update)
 }
 
 function figures(c) {
@@ -83,7 +86,10 @@ function figures(c) {
     paid,
     balance: money(given - paid), // + = grahak ko abhi dena hai, - = usne zyada de diya
     count: (c && c.count) || 0,
-    lastAt: c && c.lastAt ? new Date(c.lastAt).toISOString() : null
+    lastAt: c && c.lastAt ? new Date(c.lastAt).toISOString() : null,
+    lastPaidAt: c && c.lastPaidAt ? new Date(c.lastPaidAt).toISOString() : null, // purane data me null: app lastAt se ginti karta hai
+    promiseAt: (c && c.promiseAt) || null,
+    lang: (c && c.lang) || null
   }
 }
 
@@ -113,8 +119,46 @@ async function ownedTransaction(req) {
 }
 
 // ---------- Malik ki taraf ----------
+// Purane grahakon me lastPaidAt nahi hota: ek baar transactions se nikaal kar bhar do (kuch fail ho to overview ko mat rokna).
+async function backfillLastPaid(customers) {
+  const todo = customers.filter((c) => c.lastPaidAt === undefined && c.count > 0)
+  if (!todo.length) return
+  try {
+    const rows = await Transaction.aggregate([
+      { $match: { c: { $in: todo.map((c) => c._id) }, t: TYPE.payment } },
+      { $group: { _id: '$c', at: { $max: '$d' } } }
+    ])
+    const ops = lastPaidOps(todo, new Map(rows.map((x) => [String(x._id), x.at])))
+    if (!ops.length) return
+    await Customer.bulkWrite(ops.map((o) => ({ updateOne: o.updateOne })), { ordered: false })
+    for (const o of ops) {
+      const c = todo.find((x) => String(x._id) === String(o._id))
+      if (c) c.lastPaidAt = o._at
+    }
+  } catch (e) {
+    console.error('backfill lastPaidAt:', e.message)
+  }
+}
+
+// Is hafte (Somvaar se, IST) kul kitni payment mili. Fail ho to null — app wo line chhupa deta hai.
+async function weekPaidFor(ids) {
+  if (!ids.length) return { total: 0, since: istWeekStart(Date.now()) }
+  const since = istWeekStart(Date.now())
+  try {
+    const [r] = await Transaction.aggregate([
+      { $match: { c: { $in: ids }, t: TYPE.payment, d: { $gte: since } } },
+      { $group: { _id: null, total: { $sum: '$a' } } }
+    ])
+    return { total: money(r && r.total), since }
+  } catch (e) {
+    console.error('weekPaid:', e.message)
+    return { total: null, since }
+  }
+}
+
 async function ownerOverview(ownerId) {
   const customers = await Customer.find({ ownerId }).lean()
+  await backfillLastPaid(customers)
   const list = customers
     .map((c) => ({
       id: String(c._id),
@@ -127,12 +171,15 @@ async function ownerOverview(ownerId) {
       ...figures(c)
     }))
     .sort(sortRecent)
+  const week = await weekPaidFor(customers.map((c) => c._id))
   const summary = {
     customers: list.length,
     given: money(list.reduce((s, c) => s + c.given, 0)),
     paid: money(list.reduce((s, c) => s + c.paid, 0)),
     owed: money(list.reduce((s, c) => s + (c.balance > 0 ? c.balance : 0), 0)),
-    owingCount: list.filter((c) => c.balance > 0).length
+    owingCount: list.filter((c) => c.balance > 0).length,
+    weekPaid: week.total,
+    weekStart: week.since.toISOString()
   }
   return { customers: list, summary }
 }
@@ -174,7 +221,7 @@ function createLedger(requireAuth) {
 
   // Only sellers may create/manage shop ledgers. Enforced on the server, not just in the UI.
   const sellerOnly = async (req, res, next) => {
-    try { const user = await User.findById(req.uid).select('role'); if (!user || user.role !== 'seller') return fail(res, 403, 'seller_only', 'यह सुविधा seller account के लिए है।'); next() }
+    try { const user = await User.findById(req.uid).select('role activeMode'); if (!user || (user.activeMode || user.role) !== 'seller') return fail(res, 403, 'seller_only', 'यह सुविधा seller account के लिए है।'); next() }
     catch (e) { serverError(res, 'seller permission', e) }
   }
 
@@ -493,6 +540,19 @@ function createLedger(requireAuth) {
         if (reason) set.dr = reason
         else unset.dr = ''
       }
+    }
+    if (body.promise !== undefined) {
+      if (body.promise === null) unset.promiseAt = ''
+      else {
+        const v = validPromiseDay(body.promise)
+        if (!v.ok) return fail(res, 400, 'bad_promise', 'वादे की तारीख सही नहीं है (आज से 1 साल तक)।')
+        set.promiseAt = v.day
+      }
+    }
+    if (body.lang !== undefined) {
+      if (body.lang === null) unset.lang = ''
+      else if (!validLang(body.lang)) return fail(res, 400, 'bad_lang', 'भाषा सही नहीं है।')
+      else set.lang = body.lang
     }
     try {
       const update = {}

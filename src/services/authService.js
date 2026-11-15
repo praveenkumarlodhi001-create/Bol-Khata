@@ -230,6 +230,10 @@ export async function setRole(role) {
   return (await saveUserResponse('/api/auth/role', { role })).user
 }
 
+export async function setActiveMode(mode) {
+  return (await saveUserResponse('/api/auth/mode', { mode })).user
+}
+
 // Seller ka business type (kirana, dairy …)
 export async function setBusinessType(businessType) {
   return (await saveUserResponse('/api/auth/business', { businessType }, 'PATCH')).user

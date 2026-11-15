@@ -25,7 +25,7 @@ const str = (v) => (typeof v === 'string' ? v : '')
 const DUMMY_HASH = bcrypt.hashSync('dummy-password', 10)
 
 function publicUser(u) {
-  return { id: String(u._id), name: u.name || '', email: u.email || null, phone: u.phone || null, role: u.role || null, roleChosenAt: u.roleChosenAt || null, businessType: u.businessType || null, upiId: u.upiId || null, hasPhoto: !!u.hasPhoto, photoVersion: Number(u.photoVersion || 0) }
+  return { id: String(u._id), name: u.name || '', email: u.email || null, phone: u.phone || null, role: u.role || null, activeMode: u.activeMode || u.role || null, roleChosenAt: u.roleChosenAt || null, businessType: u.businessType || null, upiId: u.upiId || null, hasPhoto: !!u.hasPhoto, photoVersion: Number(u.photoVersion || 0) }
 }
 
 function fail(res, status, code, error) {
@@ -283,7 +283,7 @@ function createAuth(cfg) {
     if (!token) return fail(res, 401, 'no_token', 'Login ज़रूरी है।')
     try {
       const decoded = jwt.verify(token, cfg.jwtSecret)
-      const user = await User.findById(decoded.sub).select('_id tokenVersion role roleChosenAt')
+      const user = await User.findById(decoded.sub).select('_id tokenVersion role roleChosenAt activeMode')
       if (!user || Number(decoded.ver || 0) !== Number(user.tokenVersion || 0))
         return fail(res, 401, 'bad_token', 'Session खत्म हो गया, फिर से Login करो।')
       if (!user.role) {
@@ -291,7 +291,7 @@ function createAuth(cfg) {
         if (ownsCustomers) { user.role = 'seller'; user.roleChosenAt = new Date(); await user.save() }
       }
       req.uid = String(user._id)
-      req.userRole = user.role || null
+      req.userRole = user.activeMode || user.role || null
       next()
     } catch (e) {
       if (e && e.name === 'JsonWebTokenError' || e && e.name === 'TokenExpiredError' || e && e.name === 'NotBeforeError')
@@ -318,13 +318,26 @@ function createAuth(cfg) {
     } catch (e) { console.error('role:', e.message); fail(res, 500, 'server', 'Server error') }
   })
 
+  // Switch the active workspace without changing the account's original signup role or session.
+  router.patch('/mode', requireAuth, async (req, res) => {
+    const mode = str(req.body && req.body.mode)
+    if (!['seller', 'buyer'].includes(mode)) return fail(res, 400, 'bad_mode', 'Mode सही नहीं है।')
+    try {
+      const user = await User.findById(req.uid)
+      if (!user) return fail(res, 401, 'bad_token', 'Session खत्म हो गया।')
+      user.activeMode = mode
+      await user.save()
+      res.json({ user: publicUser(user) })
+    } catch (e) { console.error('mode:', e.message); fail(res, 500, 'server', 'Mode बदला नहीं जा पाया।') }
+  })
+
   router.patch('/business', requireAuth, async (req, res) => {
     const type = str(req.body && req.body.businessType)
     const allowed = ['kirana', 'dairy', 'produce', 'medical', 'tea_snacks', 'hardware', 'clothing', 'other']
     if (!allowed.includes(type)) return fail(res, 400, 'bad_business_type', 'Business type सही नहीं है।')
     try {
       const user = await User.findById(req.uid)
-      if (!user || user.role !== 'seller') return fail(res, 403, 'seller_only', 'यह सुविधा seller के लिए है।')
+      if (!user || (user.activeMode || user.role) !== 'seller') return fail(res, 403, 'seller_only', 'यह सुविधा seller के लिए है।')
       user.businessType = type; await user.save(); res.json({ user: publicUser(user) })
     } catch (e) { console.error('business:', e.message); fail(res, 500, 'server', 'Server error') }
   })

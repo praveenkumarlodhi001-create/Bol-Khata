@@ -81,7 +81,7 @@ export default function ReportCard({ version }) {
                     <Text style={styles.dayName}>{fmtDay(d.day)}</Text>
                     <View style={{ flex: 1 }}>
                       <View style={[styles.bar, { backgroundColor: colors.alert, width: `${Math.max(2, (d.given / biggest) * 100)}%` }, d.given === 0 && { opacity: 0 }]} />
-                      <View style={[styles.bar, { backgroundColor: colors.milk, width: `${Math.max(2, (d.paid / biggest) * 100)}%` }, d.paid === 0 && { opacity: 0 }]} />
+                      <View style={[styles.bar, { backgroundColor: colors.brand, width: `${Math.max(2, (d.paid / biggest) * 100)}%` }, d.paid === 0 && { opacity: 0 }]} />
                     </View>
                     <Text style={styles.dayNum}>
                       {d.given ? `+${fmt(d.given)}` : ''} {d.paid ? `−${fmt(d.paid)}` : ''}
@@ -103,7 +103,7 @@ const makeStyles = (colors) => StyleSheet.create({
   box: { backgroundColor: colors.panel, borderRadius: radius.lg, padding: 16, marginTop: 6 },
   chips: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20 },
-  chipOn: { backgroundColor: colors.milk },
+  chipOn: { backgroundColor: colors.brand },
   chipText: { color: colors.inkSoft, fontWeight: '700', fontSize: 12 },
   chipTextOn: { color: '#fff' },
   sums: { flexDirection: 'row', gap: 12 },

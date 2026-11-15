@@ -198,3 +198,6 @@ Validation in this delivery: JavaScript/JSX syntax parsing passed for 35 files. 
 - Keep `.env`, `.dev-jwt-secret`, `.expo/`, `.git/`, and `node_modules/` out of shared ZIPs.
 - Server dependency and error logging hardening are documented in the repository root changelog.
 \n\n## v1.13.4 configuration note\n- Android package configured as `com.bolkhata.app`; confirm it matches the exact Play Console listing before release.\n- iOS bundle ID remains `com.vkhatabook.ledger`.\n- API URL and EAS project ID are preserved.\n- See `IMPLEMENTATION-ROADMAP-v1.14.md` for implementation order and release checks.\n
+## v1.21.0 — Aaj ki vasooli (poora)
+Der aakhri payment se, vaada-tareekh, reminder ka antar (spam roko), 3 tone + grahak ki bhasha, card se "paise mile", is hafte ki vasooli,
+subah + shaam notification. Details: `CHANGELOG-v1.21.0.md`. **Naya `eas build` aur server deploy chahiye.**

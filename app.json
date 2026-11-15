@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bol-Khata",
     "slug": "bol-khata",
-    "version": "1.16.0",
+    "version": "1.22.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,13 +11,21 @@
     ],
     "android": {
       "package": "com.bolkhata.app",
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#2E6E5E",
         "monochromeImage": "./assets/monochrome-icon.png"
       },
       "permissions": [
+        "android.permission.RECORD_AUDIO",
         "android.permission.READ_CONTACTS"
+      ],
+      "blockedPermissions": [
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "ios": {
@@ -35,15 +43,17 @@
         "expo-speech-recognition",
         {
           "microphonePermission": "आवाज़ से entry करने के लिए माइक की अनुमति दें। / Allow microphone access to add entries by voice.",
-          "speechRecognitionPermission": "आपकी आवाज़ को पहचानने के लिए। / Allow speech recognition to transcribe your voice."
+          "speechRecognitionPermission": "आपकी आवाज़ को पहचानने के लिए। / Allow speech recognition to transcribe your voice.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
         }
       ],
       [
         "expo-image-picker",
         {
           "photosPermission": "फोटो चुनने के लिए गैलरी की अनुमति दें। / Allow gallery access to choose a photo.",
-          "cameraPermission": "प्रोफ़ाइल फोटो लेने के लिए कैमरा की अनुमति दें। / Allow camera access to take a profile photo.",
-          "microphonePermission": false
+          "cameraPermission": "प्रोफ़ाइल फोटो लेने के लिए कैमरा की अनुमति दें। / Allow camera access to take a profile photo."
         }
       ],
       [
@@ -65,6 +75,7 @@
           }
         }
       ],
+      "expo-notifications",
       "expo-font"
     ],
     "extra": {

@@ -1,0 +1,4 @@
+Extract this zip INSIDE your V-Khatabook folder (the one that has App.js and package.json) and choose "Replace all".
+Then delete these 2 old files (they were renamed):
+  src/i18n/phase6.js
+  tests/phase6.test.js

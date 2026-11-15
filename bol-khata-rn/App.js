@@ -32,6 +32,7 @@ import BackupCard from './src/components/BackupCard'
 import DailyCard from './src/components/DailyCard'
 import UpiCard from './src/components/UpiCard'
 import ProfileTab from './src/components/ProfileTab'
+import AssistantTab from './src/components/AssistantTab'
 import TabIcon from './src/components/TabIcon'
 import { PopupProvider, usePopup } from './src/components/Popup'
 import RoleChoiceScreen from './src/screens/RoleChoiceScreen'
@@ -65,13 +66,13 @@ import { BRAND_NAME } from './src/config/brand'
 
 function Dashboard() {
   const { colors, styles } = useThemedStyles(createStyles)
-  const { mode } = useTheme()
+  const { effectiveMode: mode } = useTheme()
   const { tr, lang } = useT()
   const popup = usePopup()
   const { user } = useAuth()
-  const isBuyer = user?.role === 'buyer' // grahak ke paas dukaan ka hisaab/sync nahi hota
+  const isBuyer = (user?.activeMode || user?.role) === 'buyer' // grahak ke paas dukaan ka hisaab/sync nahi hota
   const homeTab = isBuyer ? 'mine' : 'shop'
-  const [tab, setTab] = useState(homeTab) // shop | mine | profile
+  const [tab, setTab] = useState(homeTab) // shop | mine | ask | profile
   const [reduceMotion, setReduceMotion] = useState(false)
   const [data, setData] = useState({ customers: [], summary: null })
   const [loading, setLoading] = useState(true)
@@ -285,6 +286,7 @@ function Dashboard() {
         style={{ flex: 1 }}
         contentContainerStyle={styles.wrap}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.milk} />}
       >
         <View style={styles.topBar}>
@@ -355,6 +357,8 @@ function Dashboard() {
               </>
             )}
           </>
+        ) : tab === 'ask' && !isBuyer ? (
+          <AssistantTab pending={data.pending || 0} />
         ) : tab === 'mine' ? (
           <><ReportCard version={reportVersion} /><MyAccounts refreshKey={refreshKey} onToast={showToast} /></>
         ) : (
@@ -395,8 +399,9 @@ function Dashboard() {
         {[
           { key: 'shop', label: tr('shopTab'), icon: 'home' },
           { key: 'mine', label: tr('mineTab'), icon: 'wallet' },
+          { key: 'ask', label: tr('p6Tab'), icon: 'chatbubble' },
           { key: 'profile', label: tr('profile'), icon: 'person' }
-        ].filter((item) => !(isBuyer && item.key === 'shop')).map((item) => (
+        ].filter((item) => !(isBuyer && (item.key === 'shop' || item.key === 'ask'))).map((item) => (
           <PressScale key={item.key} style={styles.bottomTabWrap} innerStyle={styles.bottomTab} onPress={() => setTab(item.key)} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.key }} hitSlop={6}>
             <View style={[styles.tabIndicator, tab === item.key && styles.tabIndicatorOn]} />
             <Animated.View style={{ transform: [{ scale: tab === item.key ? tabIconScale : 1 }] }}><TabIcon name={item.icon} size={26} color={tab === item.key ? colors.milk : colors.inkSoft} cut={colors.panel} /></Animated.View>
@@ -427,7 +432,7 @@ function Dashboard() {
 
 function Root() {
   const { colors, styles } = useThemedStyles(createStyles)
-  const { mode } = useTheme()
+  const { effectiveMode: mode } = useTheme()
   const { tr } = useT()
   const { user, initializing } = useAuth()
   const [minimumSplashDone, setMinimumSplashDone] = useState(false)
@@ -462,7 +467,7 @@ function Root() {
   }
   return (<>
     <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
-    {user ? (!user.role ? <RoleChoiceScreen /> : user.role === 'seller' && !user.businessType ? <BusinessSetupScreen /> : <Dashboard key={user.role} />) : <AuthNavigator />}
+    {user ? (!user.role ? <RoleChoiceScreen /> : (user.activeMode || user.role) === 'seller' && !user.businessType ? <BusinessSetupScreen /> : <Dashboard key={user.activeMode || user.role} />) : <AuthNavigator />}
   </>)
 }
 

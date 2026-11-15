@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import {
   ScrollView,
   View,
@@ -18,7 +18,7 @@ import {
   AccessibilityInfo
 } from 'react-native'
 import Icon from './src/components/Icon'
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AuthProvider, useAuth } from './src/context/AuthContext'
 import AuthNavigator from './src/screens/AuthNavigator'
 import VoiceEntry from './src/components/VoiceEntry'
@@ -30,10 +30,22 @@ import CustomerDetail from './src/components/CustomerDetail'
 import ReportCard from './src/components/ReportCard'
 import BackupCard from './src/components/BackupCard'
 import DailyCard from './src/components/DailyCard'
+import CollectionCard from './src/components/CollectionCard'
+import CollectionAll from './src/components/CollectionAll'
+import PromiseSheet from './src/components/PromiseSheet'
+import ProfileMenu from './src/components/ProfileMenu'
+import HowToGuide from './src/components/HowToGuide'
+import { guideKey, needsGuide } from './src/data/guide'
+import MessagePreview from './src/components/MessagePreview'
+import { reminderTexts, sendWhatsApp, sendSms, shareText } from './src/utils/messages'
+import { fmt, fmtDay } from './src/utils/format'
+import { readCollect, saveCollect } from './src/services/collectionStore'
+import { emptyState, rollState, markReminded, setPendingPromise, clearPendingPromise, setGap, buildCollection } from './src/utils/collection'
 import UpiCard from './src/components/UpiCard'
 import ProfileTab from './src/components/ProfileTab'
 import AssistantTab from './src/components/AssistantTab'
 import TabIcon from './src/components/TabIcon'
+import HomeHeader from './src/components/HomeHeader'
 import { PopupProvider, usePopup } from './src/components/Popup'
 import RoleChoiceScreen from './src/screens/RoleChoiceScreen'
 import BusinessSetupScreen from './src/screens/BusinessSetupScreen'
@@ -41,8 +53,8 @@ import OnboardingScreen from './src/screens/OnboardingScreen'
 import LockScreen from './src/components/LockScreen'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { isLockOn, removeLock } from './src/services/security'
-import { scheduleEvening } from './src/services/notify'
-import { getReport } from './src/services/dataService'
+import { scheduleReminders } from './src/services/notify'
+import { getReport, editCustomer } from './src/services/dataService'
 import { businessLabel } from './src/data/catalog'
 import Avatar from './src/components/Avatar'
 import { I18nProvider, useT } from './src/i18n'
@@ -66,11 +78,13 @@ import { BRAND_NAME } from './src/config/brand'
 
 function Dashboard() {
   const { colors, styles } = useThemedStyles(createStyles)
-  const { mode } = useTheme()
+  const { effectiveMode: mode } = useTheme()
   const { tr, lang } = useT()
   const popup = usePopup()
   const { user } = useAuth()
-  const isBuyer = user?.role === 'buyer' // grahak ke paas dukaan ka hisaab/sync nahi hota
+  const insets = useSafeAreaInsets()
+  const bottomInset = Math.max(insets.bottom, 10) // phone ke nav bar/gesture bar ke upar tab bar
+  const isBuyer = (user?.activeMode || user?.role) === 'buyer' // grahak ke paas dukaan ka hisaab/sync nahi hota
   const homeTab = isBuyer ? 'mine' : 'shop'
   const [tab, setTab] = useState(homeTab) // shop | mine | ask | profile
   const [reduceMotion, setReduceMotion] = useState(false)
@@ -92,6 +106,17 @@ function Dashboard() {
   useEffect(() => { if (reduceMotion) { tabIconScale.setValue(1); return } tabIconScale.setValue(0.82); Animated.spring(tabIconScale, { toValue: 1, speed: 18, bounciness: 8, useNativeDriver: true }).start() }, [tab, reduceMotion, tabIconScale])
   const [openId, setOpenId] = useState(null) // jis grahak ka detail khula hai
   const [showEntry, setShowEntry] = useState(false)
+  const [collect, setCollect] = useState(null)               // "Aaj ki vasooli" ki yaad (null = abhi padh rahe hain)
+  const [collectPreview, setCollectPreview] = useState(null) // vasooli list se khula reminder preview
+  const [menuOpen, setMenuOpen] = useState(false)           // upar avatar wala menu
+  const [guideOpen, setGuideOpen] = useState(false)         // "kaise istemal karein" guide (pehli baar / reinstall / Profile se)
+  const guideChecked = useRef('')
+  const [promiseSheet, setPromiseSheet] = useState(null)     // "kab dega?" sheet (grahak ki vasooli-row)
+  const [showAllCollect, setShowAllCollect] = useState(false) // vasooli ki poori list (FlatList)
+  const gaveUpPromises = useRef(new Set())                   // jin vaadon ko server ne mana kiya — is session me dobara nahi bhejte
+  const todo = useMemo(() => (collect ? buildCollection(data.customers, collect) : null), [data.customers, collect])
+  const todoRef = useRef({ count: 0, amount: 0 })
+  todoRef.current = { count: todo ? todo.todoCount : 0, amount: todo ? todo.todoAmount : 0 }
 
   function showToast(text, kind = 'ok') {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
@@ -161,18 +186,23 @@ function Dashboard() {
     if (isBuyer) return
     try {
       const r = await getReport(1)
-      await scheduleEvening({
+      const rupees = (n) => '₹' + Math.round(n).toLocaleString('en-IN')
+      await scheduleReminders({
         given: r.given,
         owed: summary ? summary.owed : 0,
+        todoCount: todoRef.current.count,
+        todoAmount: todoRef.current.amount,
         text: {
           title: BRAND_NAME,
+          morningToday: (count, amount) => tr('notifyMorningToday', { count, amount: rupees(amount) }),
+          morningGeneric: tr('notifyMorningGeneric'),
           today: (g, o) => tr('notifyToday', { given: '₹' + Math.round(g).toLocaleString('en-IN'), owed: '₹' + Math.round(o).toLocaleString('en-IN') }),
-          generic: tr('notifyGeneric')
+          generic: summary && summary.owingCount > 0 ? tr('notifyCollect', { count: summary.owingCount, amount: '₹' + Math.round(summary.owed).toLocaleString('en-IN') }) : tr('notifyGeneric')
         }
       })
     } catch (e) { /* net na ho to purana schedule chalta rehta hai */ }
   }, [isBuyer, tr])
-  useEffect(() => { if (data.summary && !data.offline) refreshReminder(data.summary) }, [data.summary && data.summary.owed, data.summary && data.summary.given, refreshReminder])
+  useEffect(() => { if (data.summary && !data.offline) refreshReminder(data.summary) }, [data.summary && data.summary.owed, data.summary && data.summary.given, todo && todo.todoCount, todo && todo.todoAmount, refreshReminder])
 
   async function onRefresh() {
     setRefreshing(true)
@@ -267,20 +297,109 @@ function Dashboard() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (guideOpen) { closeGuide(); return true }
+      if (menuOpen) { setMenuOpen(false); return true }
+      if (promiseSheet) { setPromiseSheet(null); return true }
+      if (collectPreview) { setCollectPreview(null); return true }
+      if (showAllCollect) { setShowAllCollect(false); return true }
       if (showEntry) { setShowEntry(false); return true }
       if (openId) { setOpenId(null); return true }
       if (tab !== homeTab) { setTab(homeTab); return true }
       return false
     })
     return () => sub.remove()
-  }, [showEntry, openId, tab, homeTab])
+  }, [guideOpen, menuOpen, showEntry, openId, tab, homeTab, promiseSheet, collectPreview, showAllCollect])
+
+  // ---- "Kaise istemal karein" guide: har account+mode par ek baar (app delete/reinstall par flag mit jaata hai, isliye phir dikhta hai) ----
+  const gKey = user?.id ? guideKey(user.id, isBuyer) : null
+  useEffect(() => {
+    if (!gKey || guideChecked.current === gKey) return
+    guideChecked.current = gKey
+    AsyncStorage.getItem(gKey).then((v) => { if (needsGuide(v)) setGuideOpen(true) }).catch(() => setGuideOpen(true))
+  }, [gKey])
+  function closeGuide() {
+    setGuideOpen(false)
+    if (gKey) AsyncStorage.setItem(gKey, '1').catch(() => {})
+  }
+
+  // ---- Aaj ki vasooli ----
+  useEffect(() => { readCollect().then((s) => setCollect(rollState(s))) }, [])
+  const updateCollect = useCallback((fn) => {
+    setCollect((prev) => { const next = fn(rollState(prev || emptyState())); saveCollect(next); return next })
+  }, [])
+  function remindFromList(item) {
+    const c = data.customers.find((x) => x.id === item.id)
+    // grahak ki apni bhasha (nahi to dukaan ki); tone: pehli baar naram, phir seedha, phir aakhri — preview me badal sakte hain
+    const all = c ? reminderTexts(user?.name, c, user?.upiId, c.lang || lang) : null
+    if (!all || !all.soft) return showToast(tr('customerNoOutstanding'), 'err')
+    const tone = item.tone || 'soft'
+    setCollectPreview({
+      id: c.id, balance: c.balance, title: tr('previewReminderTitle'), text: all[tone], phone: c.phone, primary: 'whatsapp', requestNote: true,
+      tone, tones: [{ key: 'soft', label: tr('toneSoft'), text: all.soft }, { key: 'direct', label: tr('toneDirect'), text: all.direct }, { key: 'final', label: tr('toneFinal'), text: all.final }]
+    })
+  }
+  // Preview ka button dabane (aur WhatsApp/SMS/share khulne) ke baad hi "yaad dilaya" gina jaata hai
+  const markSent = () => updateCollect((s) => markReminded(s, collectPreview.id, Date.now(), collectPreview.balance))
+  const collectActions = {
+    onWhatsApp: async (text) => { await sendWhatsApp(collectPreview.phone, text); markSent() },
+    onSms: async (text) => { await sendSms(collectPreview.phone, text); markSent() },
+    onShare: async (text) => { await shareText(text); markSent() }
+  }
+
+  // "Paisa mila": raqam daalkar seedha payment entry (phone me turant save, offline bhi). Pehle poochta hai; baaki se zyada ho to alag chetavani.
+  async function payFromList(item, amount, over, opId) {
+    const ok = await popup.confirm(over
+      ? { tone: 'warn', icon: 'warning', title: tr('collectPayOverTitle'), message: tr('collectPayOverMsg', { amount: fmt(amount), balance: fmt(item.balance) }), confirmText: tr('collectPayOverYes'), cancelText: tr('cancelAction') }
+      : { tone: 'success', icon: 'cash', title: tr('collectPayConfirmTitle'), message: tr('collectPayConfirmMsg', { name: item.name, amount: fmt(amount) }), confirmText: tr('collectPayConfirmYes'), cancelText: tr('cancelAction') })
+    if (!ok) return false
+    const saved = await handleAdd(item.name, amount, 'payment', '', item.phone || '', null, opId)
+    if (saved && amount >= item.balance - 0.005) updateCollect((s) => clearPendingPromise(s, item.id)) // poora chuka — vaada ab zaroori nahi
+    return saved
+  }
+
+  // "Kab dega?": pehle phone me turant, phir server par (doosre phone par bhi dikhe). Net na ho to phone me rukta hai aur baad me jaata hai.
+  async function savePromise(day) {
+    const item = promiseSheet
+    if (!item) return
+    updateCollect((s) => setPendingPromise(s, item.id, day))
+    setPromiseSheet(null)
+    try {
+      setData(await editCustomer(item.id, { promise: day }))
+      updateCollect((s) => clearPendingPromise(s, item.id))
+      showToast(day ? tr('promiseSaved', { name: item.name, date: fmtDay(day) }) : tr('promiseCleared', { name: item.name }))
+    } catch (e) {
+      if (!(e && e.network)) gaveUpPromises.current.add(item.id)
+      showToast(tr(e && e.network ? 'promiseOffline' : 'promiseLocalOnly'), e && e.network ? 'ok' : 'err')
+    }
+  }
+  // Net aane par ruke hue vaade server ko bhejo
+  const pendingPromiseCount = collect ? Object.keys(collect.promises || {}).length : 0
+  useEffect(() => {
+    if (isBuyer || data.offline || !collect || !pendingPromiseCount) return undefined
+    let alive = true
+    ;(async () => {
+      for (const id of Object.keys(collect.promises)) {
+        if (gaveUpPromises.current.has(id) || String(id).startsWith('local:')) continue
+        try {
+          const next = await editCustomer(id, { promise: collect.promises[id] })
+          if (!alive) return
+          setData(next)
+          updateCollect((s) => clearPendingPromise(s, id))
+        } catch (e) {
+          if (e && e.network) return
+          gaveUpPromises.current.add(id)
+        }
+      }
+    })()
+    return () => { alive = false }
+  }, [pendingPromiseCount, data.offline, isBuyer, collect === null])
 
   const opened = openId ? data.customers.find((c) => c.id === openId) : null
   const reportVersion = data.summary ? `${data.summary.given}|${data.summary.paid}|${data.summary.customers}` : ''
   const who = [user?.name, user?.email, user?.phone ? '+91 ' + user.phone : ''].filter(Boolean).join(' · ')
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
       <ScrollView
         style={{ flex: 1 }}
@@ -289,17 +408,14 @@ function Dashboard() {
         automaticallyAdjustKeyboardInsets
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.milk} />}
       >
-        <View style={styles.topBar}>
-          <View style={styles.brandRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title} numberOfLines={1}>{user?.name || user?.email || (user?.phone ? '+91 ' + user.phone : BRAND_NAME)}</Text>
-              <Text style={styles.who} numberOfLines={1}>{[isBuyer ? tr('buyerRole') : (user?.businessType ? businessLabel(user.businessType, lang) : tr('sellerRole')), user?.phone ? '+91 ' + user.phone : user?.email].filter(Boolean).join(' · ')}</Text>
-            </View>
-          </View>
-          <TouchableOpacity onPress={() => setTab('profile')} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={tr('openProfile')} hitSlop={8}>
-            <Avatar name={user?.name || user?.email || user?.phone} userId={user?.id} hasPhoto={user?.hasPhoto} photoVersion={user?.photoVersion} size={44} />
+        <HomeHeader
+          name={user?.name || user?.email || (user?.phone ? '+91 ' + user.phone : BRAND_NAME)}
+          line={[isBuyer ? tr('buyerRole') : (user?.businessType ? businessLabel(user.businessType, lang) : tr('sellerRole')), user?.phone ? '+91 ' + user.phone : user?.email].filter(Boolean).join(' · ')}
+        >
+          <TouchableOpacity onPress={() => setMenuOpen(true)} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={tr('openProfile')} hitSlop={8}>
+            <Avatar name={user?.name || user?.email || user?.phone} userId={user?.id} hasPhoto={user?.hasPhoto} photoVersion={user?.photoVersion} size={52} />
           </TouchableOpacity>
-        </View>
+        </HomeHeader>
 
         {(data.pending > 0 || data.offline || (data.failed && data.failed.length > 0)) && (
           <View style={styles.syncBox}>
@@ -342,6 +458,9 @@ function Dashboard() {
               <>
                 {loadError ? <Text style={styles.loadError}>{loadError}</Text> : null}
                 <StatsBar summary={data.summary} />
+                {!isBuyer && collect ? (
+                  <CollectionCard customers={data.customers} summary={data.summary} state={collect} onRemind={remindFromList} onPromise={setPromiseSheet} onPay={payFromList} onOpen={(i) => setOpenId(i.id)} onSeeAll={() => setShowAllCollect(true)} />
+                ) : null}
                 <View style={styles.listHeader}>
                   <Text style={styles.listTitle}>{tr('customerList')}</Text>
                 </View>
@@ -362,14 +481,14 @@ function Dashboard() {
         ) : tab === 'mine' ? (
           <><ReportCard version={reportVersion} /><MyAccounts refreshKey={refreshKey} onToast={showToast} /></>
         ) : (
-          <ProfileTab pending={data.pending || 0} summary={data.summary} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} />
+          <ProfileTab pending={data.pending || 0} summary={data.summary} onSaveUpi={handleUpi} onData={setData} onToast={showToast} onNotifyChanged={() => refreshReminder(data.summary)} collectGap={collect ? collect.prefs.gap : undefined} onCollectGap={(g) => updateCollect((s) => setGap(s, g))} onShowGuide={() => setGuideOpen(true)} />
         )}
 
         {tab !== 'profile' ? <Text style={styles.footer}>{tr('footer')}</Text> : null}
       </ScrollView>
 
       {tab === 'shop' && !openId && (
-        <PressScale style={styles.entryFabWrap} innerStyle={styles.entryFab} onPress={() => setShowEntry(true)} accessibilityRole="button" accessibilityLabel={tr('addEntry')} hitSlop={10}>
+        <PressScale style={[styles.entryFabWrap, { bottom: 78 + bottomInset - 7 }]} innerStyle={styles.entryFab} onPress={() => setShowEntry(true)} accessibilityRole="button" accessibilityLabel={tr('addEntry')} hitSlop={10}>
           <Icon name="add-circle-outline" size={24} color="#FFFFFF" />
           <Text style={styles.entryFabText}>{tr('addEntry')}</Text>
         </PressScale>
@@ -394,8 +513,8 @@ function Dashboard() {
         </View>
       </Modal>
 
-      {savedBurst ? <Animated.View pointerEvents="none" style={{ position: 'absolute', bottom: 82, alignSelf: 'center', zIndex: 50, opacity: burstOpacity, transform: [{ scale: burstScale }] }}><View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: colors.milk, alignItems: 'center', justifyContent: 'center', elevation: 8 }}><Icon name="checkmark" size={34} color="#FFFFFF" /></View></Animated.View> : null}
-      <View style={styles.bottomTabs}>
+      {savedBurst ? <Animated.View pointerEvents="none" style={{ position: 'absolute', bottom: 82 + bottomInset - 7, alignSelf: 'center', zIndex: 50, opacity: burstOpacity, transform: [{ scale: burstScale }] }}><View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center', elevation: 8 }}><Icon name="checkmark" size={34} color="#FFFFFF" /></View></Animated.View> : null}
+      <View style={[styles.bottomTabs, { paddingBottom: bottomInset }]}>
         {[
           { key: 'shop', label: tr('shopTab'), icon: 'home' },
           { key: 'mine', label: tr('mineTab'), icon: 'wallet' },
@@ -403,8 +522,7 @@ function Dashboard() {
           { key: 'profile', label: tr('profile'), icon: 'person' }
         ].filter((item) => !(isBuyer && (item.key === 'shop' || item.key === 'ask'))).map((item) => (
           <PressScale key={item.key} style={styles.bottomTabWrap} innerStyle={styles.bottomTab} onPress={() => setTab(item.key)} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.key }} hitSlop={6}>
-            <View style={[styles.tabIndicator, tab === item.key && styles.tabIndicatorOn]} />
-            <Animated.View style={{ transform: [{ scale: tab === item.key ? tabIconScale : 1 }] }}><TabIcon name={item.icon} size={26} color={tab === item.key ? colors.milk : colors.inkSoft} cut={colors.panel} /></Animated.View>
+            <Animated.View style={[styles.tabPill, tab === item.key && styles.tabPillOn, { transform: [{ scale: tab === item.key ? tabIconScale : 1 }] }]}><TabIcon name={item.icon} size={25} color={tab === item.key ? colors.milkDark : colors.ink} cut={tab === item.key ? colors.milkLight : colors.panel} /></Animated.View>
             <Text style={[styles.bottomTabText, tab === item.key && styles.bottomTabTextOn]}>{item.label}</Text>
           </PressScale>
         ))}
@@ -421,8 +539,14 @@ function Dashboard() {
         />
       )}
 
+      {showAllCollect && collect ? <CollectionAll customers={data.customers} state={collect} onClose={() => setShowAllCollect(false)} onRemind={remindFromList} onPromise={setPromiseSheet} onPay={payFromList} onOpen={(i) => { setShowAllCollect(false); setOpenId(i.id) }} /> : null}
+      {collectPreview ? <MessagePreview request={collectPreview} onClose={() => setCollectPreview(null)} actions={collectActions} /> : null}
+      {menuOpen ? <ProfileMenu onClose={() => setMenuOpen(false)} onProfile={() => { setMenuOpen(false); setTab('profile') }} onGuide={() => { setMenuOpen(false); setGuideOpen(true) }} onLogout={() => { setMenuOpen(false); confirmLogout() }} /> : null}
+      {guideOpen ? <HowToGuide isBuyer={isBuyer} onClose={closeGuide} /> : null}
+      {promiseSheet ? <PromiseSheet item={promiseSheet} onSave={savePromise} onClear={() => savePromise(null)} onClose={() => setPromiseSheet(null)} /> : null}
+
       {toast && !showEntry && (
-        <Animated.View style={[styles.toast, toast.kind === 'err' && styles.toastErr, shadow, { opacity: toastProgress, transform: [{ translateY: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }] }]}>
+        <Animated.View style={[styles.toast, { bottom: 88 + bottomInset - 7 }, toast.kind === 'err' && styles.toastErr, shadow, { opacity: toastProgress, transform: [{ translateY: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }] }]}>
           <View style={styles.toastRow}><Animated.View style={{ transform: [{ scale: toastProgress.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }] }}><Icon name={toast.kind === 'err' ? 'alert-circle-outline' : 'checkmark-circle'} size={20} color="#FFFFFF" cut={toast.kind === 'err' ? colors.alert : colors.milkDark} /></Animated.View><Text style={[styles.toastText, { flexShrink: 1 }]}>{toast.text}</Text></View>
         </Animated.View>
       )}
@@ -432,7 +556,7 @@ function Dashboard() {
 
 function Root() {
   const { colors, styles } = useThemedStyles(createStyles)
-  const { mode } = useTheme()
+  const { effectiveMode: mode } = useTheme()
   const { tr } = useT()
   const { user, initializing } = useAuth()
   const [minimumSplashDone, setMinimumSplashDone] = useState(false)
@@ -467,7 +591,7 @@ function Root() {
   }
   return (<>
     <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
-    {user ? (!user.role ? <RoleChoiceScreen /> : user.role === 'seller' && !user.businessType ? <BusinessSetupScreen /> : <Dashboard key={user.role} />) : <AuthNavigator />}
+    {user ? (!user.role ? <RoleChoiceScreen /> : (user.activeMode || user.role) === 'seller' && !user.businessType ? <BusinessSetupScreen /> : <Dashboard key={user.activeMode || user.role} />) : <AuthNavigator />}
   </>)
 }
 
@@ -498,7 +622,7 @@ const createStyles = (colors) => StyleSheet.create({
   title: { fontSize: 21, fontWeight: '800', color: colors.milkDark },
   who: { color: colors.inkSoft, fontSize: 12, marginTop: 2 },
   entryFabWrap: { position: 'absolute', right: 18, bottom: 78, zIndex: 5 },
-  entryFab: { minHeight: 52, zIndex: 20, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: colors.milk, borderRadius: 30, paddingHorizontal: 18, paddingVertical: 15, ...shadow },
+  entryFab: { minHeight: 52, zIndex: 20, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: colors.brand, borderRadius: 30, paddingHorizontal: 18, paddingVertical: 15, ...shadow },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
   sheetToast: { position: 'absolute', zIndex: 100, elevation: 30, left: 16, right: 16, bottom: '58%', backgroundColor: colors.milkDark, padding: 14, borderRadius: radius.md },
   backdropTouch: { flex: 1 },
@@ -508,13 +632,15 @@ const createStyles = (colors) => StyleSheet.create({
   sheetTitle: { fontSize: 18, fontWeight: '700', color: colors.ink },
   sheetContent: { padding: 16, paddingBottom: 30 },
   entryFabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  bottomTabs: { flexDirection: 'row', backgroundColor: colors.panel, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 9, paddingBottom: 7, paddingHorizontal: 12 },
+  bottomTabs: { flexDirection: 'row', backgroundColor: colors.panel, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, paddingBottom: 7, paddingHorizontal: 12, elevation: 12, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: -3 } },
   bottomTabWrap: { flex: 1 },
+  tabPill: { width: 62, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  tabPillOn: { backgroundColor: colors.milkLight },
   tabIndicator: { height: 3, width: 24, borderRadius: 2, backgroundColor: 'transparent', marginBottom: 4 },
   tabIndicatorOn: { backgroundColor: colors.milk },
   bottomTab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 3 },
-  bottomTabText: { fontSize: 11, fontWeight: '600', color: colors.inkSoft },
-  bottomTabTextOn: { color: colors.milk, fontWeight: '800' },
+  bottomTabText: { fontSize: 12, fontWeight: '600', color: colors.inkSoft },
+  bottomTabTextOn: { color: colors.milkDark, fontWeight: '800' },
   loader: { alignItems: 'center', paddingVertical: 40 },
   loaderText: { color: colors.inkSoft, marginTop: 10, fontSize: 13 },
   loadError: {

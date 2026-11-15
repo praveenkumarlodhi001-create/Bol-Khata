@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient'
 import Icon from './Icon'
 import { parseHindiSpeech, matchCustomers, norm } from '../services/parseHindiSpeech'
 import { draftProblem } from '../services/voiceDraft'
+import { ensurePermission, openAppSettings } from '../utils/permissions'
 import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
@@ -242,19 +243,11 @@ export default function VoiceEntry({ onAdd, customers = [] }) {
     setStarting(true)
     triedOnDevice.current = false
     try {
-      let permission = typeof ExpoSpeechRecognitionModule.getPermissionsAsync === 'function'
-        ? await ExpoSpeechRecognitionModule.getPermissionsAsync()
-        : null
-      if (!permission?.granted) {
-        if (permission && permission.canAskAgain === false && permission.status === 'denied') {
-          busyRef.current = false; setStarting(false); fail('micDeniedForever'); return
-        }
-        permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync()
-        if (!permission?.granted) {
-          busyRef.current = false; setStarting(false)
-          fail(permission?.canAskAgain === false ? 'micDeniedForever' : 'micPermission')
-          return
-        }
+      const permission = await ensurePermission(ExpoSpeechRecognitionModule)
+      if (!permission.granted) {
+        busyRef.current = false; setStarting(false)
+        fail(permission.blocked ? 'micDeniedForever' : 'micPermission')
+        return
       }
       if (typeof ExpoSpeechRecognitionModule.isRecognitionAvailable === 'function' && !ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
         busyRef.current = false; setStarting(false); fail('speechUnavailableOnDevice'); return
@@ -337,7 +330,7 @@ export default function VoiceEntry({ onAdd, customers = [] }) {
         <View accessibilityRole="alert">
           <Text style={styles.error}>{tr(error)}</Text>
           {error === 'micDeniedForever' ? (
-            <TouchableOpacity style={styles.settingsBtn} onPress={() => Linking.openSettings().catch(() => {})} accessibilityRole="button">
+            <TouchableOpacity style={styles.settingsBtn} onPress={openAppSettings} accessibilityRole="button">
               <Text style={styles.settingsText}>{tr('openSettings')}</Text>
             </TouchableOpacity>
           ) : null}
@@ -437,15 +430,15 @@ const makeStyles = (colors) => StyleSheet.create({
   typeRow: { flexDirection: 'row', gap: 8 },
   typeBtn: { flex: 1, borderWidth: 1.5, borderColor: colors.line, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
   typeOwe: { backgroundColor: colors.alert, borderColor: colors.alert },
-  typePaid: { backgroundColor: colors.milk, borderColor: colors.milk },
+  typePaid: { backgroundColor: colors.brand, borderColor: colors.milk },
   typeOff: { color: colors.ink, fontWeight: '600' },
   typeOn: { color: '#fff', fontWeight: '700' },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, minHeight: 40 },
   checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.milk, alignItems: 'center', justifyContent: 'center' },
-  checkBoxOn: { backgroundColor: colors.milk },
+  checkBoxOn: { backgroundColor: colors.brand },
   checkText: { flex: 1, color: colors.ink, fontWeight: '600', fontSize: 13 },
   problem: { color: colors.alert, fontSize: 12, marginTop: 10, lineHeight: 17 },
-  saveBtn: { marginTop: 14, backgroundColor: colors.milk, borderRadius: radius.sm, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  saveBtn: { marginTop: 14, backgroundColor: colors.brand, borderRadius: radius.sm, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   saveText: { color: '#fff', fontWeight: '800', fontSize: 15 },
   btnDisabled: { opacity: 0.45 },
   confirmRow: { flexDirection: 'row', gap: 8, marginTop: 8 },

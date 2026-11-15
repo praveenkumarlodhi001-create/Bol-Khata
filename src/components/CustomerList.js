@@ -1,3 +1,4 @@
+import GettingStarted from './GettingStarted'
 import { useMemo, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
 import { radius, shadow } from '../theme/colors'
@@ -35,6 +36,7 @@ export default function CustomerList({ customers, onOpen }) {
       <View style={styles.emptyBox}>
         <Text style={styles.emptyEmoji}>📒</Text>
         <Text style={styles.empty}>{tr('emptyCustomers')}</Text>
+        <GettingStarted role="seller" />
       </View>
     )
   }
@@ -64,7 +66,7 @@ export default function CustomerList({ customers, onOpen }) {
         const isClear = c.balance < 0
         const balText = isOwe ? `${fmt(c.balance)} ${tr('balanceOwed')}` : isClear ? `${fmt(Math.abs(c.balance))} ${tr('balanceExtra')}` : tr('balanceEven')
         return (
-          <FadeSlideIn key={c.id} delay={Math.min(index * 50, 400)}><PressScale style={{ marginBottom: 10 }} innerStyle={[styles.card, shadow]} onPress={() => onOpen(c)} accessibilityLabel={`${c.name}, ${balText}`} >
+          <FadeSlideIn key={c.id} delay={Math.min(index * 50, 400)} instant={index >= 12}><PressScale style={{ marginBottom: 10 }} innerStyle={[styles.card, shadow]} onPress={() => onOpen(c)} accessibilityLabel={`${c.name}, ${balText}`} >
             <Avatar name={c.name} size={44} />
             <View style={{ flex: 1 }}>
               <Text style={styles.name} numberOfLines={1}>
@@ -97,7 +99,7 @@ const makeStyles = (colors) => StyleSheet.create({
   },
   filters: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   chip: { backgroundColor: colors.panel, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: colors.line },
-  chipOn: { backgroundColor: colors.milk, borderColor: colors.milk },
+  chipOn: { backgroundColor: colors.brand, borderColor: colors.milk },
   chipText: { color: colors.inkSoft, fontWeight: '700', fontSize: 12 },
   chipTextOn: { color: '#fff' },
   none: { color: colors.inkSoft, textAlign: 'center', paddingVertical: 20, fontSize: 13 },
@@ -110,9 +112,9 @@ const makeStyles = (colors) => StyleSheet.create({
   bal: { fontWeight: '700', color: colors.inkSoft, fontSize: 12 },
   owe: { color: colors.alert },
   clear: { color: colors.milk },
-  emptyBox: { alignItems: 'center', paddingVertical: 30 },
+  emptyBox: { alignItems: 'stretch', paddingVertical: 20 },
   badges: { flexDirection: 'row', gap: 5, marginTop: 4 },
   badge: { backgroundColor: colors.bg, borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2 },
-  emptyEmoji: { fontSize: 36, marginBottom: 8 },
-  empty: { color: colors.inkSoft, textAlign: 'center', fontSize: 13 }
+  emptyEmoji: { fontSize: 36, marginBottom: 8, textAlign: 'center' },
+  empty: { color: colors.inkSoft, textAlign: 'center', fontSize: 13, marginBottom: 6 }
 })

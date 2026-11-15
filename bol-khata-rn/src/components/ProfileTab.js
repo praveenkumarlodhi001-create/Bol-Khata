@@ -10,7 +10,7 @@ import { radius } from '../theme/colors'
 import { useTheme, useThemedStyles } from '../theme/ThemeContext'
 import { useT, LANGS } from '../i18n'
 import { useAuth } from '../context/AuthContext'
-import { updateProfileName, updatePassword, sendPhoneOtp, verifyPhoneOtp, logout, authErrorMessage, uploadProfilePhoto, deleteProfilePhoto } from '../services/authService'
+import { updateProfileName, updatePassword, sendPhoneOtp, verifyPhoneOtp, logout, authErrorMessage, uploadProfilePhoto, deleteProfilePhoto, setActiveMode } from '../services/authService'
 import ItemsCard from './ItemsCard'
 import SecurityCard from './SecurityCard'
 import DataSafetyCard from './DataSafetyCard'
@@ -112,10 +112,18 @@ export default function ProfileTab({pending=0,summary=null,onSaveUpi,onData,onTo
    <Button title={tr('password')} loading={busy} onPress={()=>run(async()=>{await updatePassword(oldPassword,newPassword);setOldPassword('');setNewPassword('');popup.notify({tone:'success',title:tr('password'),message:tr('loginAgain')||'Password changed. Please log in again.'})},tr('saved'))}/>
   </View>
   <View style={styles.card}>
+   <Text style={styles.section}>कार्य करने का मोड / Workspace</Text>
+   <Text style={styles.meta}>एक ही login और session के साथ Buyer और Seller workspace बदलें। Ledger data delete या merge नहीं होगा।</Text>
+   <View style={styles.row}>
+    {[['seller','Seller / दुकानदार'],['buyer','Buyer / ग्राहक']].map(([k,label])=><TouchableOpacity key={k} disabled={busy || (user?.activeMode || user?.role)===k} onPress={async()=>{const current=user?.activeMode||user?.role||'seller';if(current===k)return;const yes=await popup.confirm({icon:'swap-horizontal',title:'मोड बदलें?',message:`${current==='seller'?'Seller':'Buyer'} से ${k==='seller'?'Seller':'Buyer'} workspace में बदलें? आपका login और ledger records सुरक्षित रहेंगे।`,confirmText:'Switch mode'});if(!yes)return;setBusy(true);setError('');try{await setActiveMode(k);onToast?.(`${k==='seller'?'Seller':'Buyer'} mode सक्रिय`)}catch(e){setError(authErrorMessage(e))}finally{setBusy(false)}}} style={[styles.choice,(user?.activeMode||user?.role)===k&&styles.selected]} accessibilityRole="button"><Text style={[styles.choiceText,(user?.activeMode||user?.role)===k&&styles.choiceTextOn]}>{label}</Text></TouchableOpacity>)}
+   </View>
+   {busy ? <Text style={styles.meta}>Mode बदल रहा है…</Text> : null}
+  </View>
+  <View style={styles.card}>
    <Text style={styles.section}>{tr('language')}</Text>
    <View style={styles.row}>{LANGS.map(x=><TouchableOpacity key={x.key} onPress={()=>setLang(x.key)} style={[styles.choice,lang===x.key&&styles.selected]} accessibilityRole="button"><Text style={[styles.choiceText,lang===x.key&&styles.choiceTextOn]}>{x.label}</Text></TouchableOpacity>)}</View>
    <Text style={styles.section}>{tr('theme')}</Text>
-   <View style={styles.row}>{[['light',tr('light')],['dark',tr('dark')]].map(([k,v])=><TouchableOpacity key={k} onPress={()=>setMode(k)} style={[styles.choice,mode===k&&styles.selected]} accessibilityRole="button"><Text style={[styles.choiceText,mode===k&&styles.choiceTextOn]}>{v}</Text></TouchableOpacity>)}</View>
+   <View style={styles.row}>{[['light',tr('light')],['dark',tr('dark')],['system','System']].map(([k,v])=><TouchableOpacity key={k} onPress={()=>setMode(k)} style={[styles.choice,mode===k&&styles.selected]} accessibilityRole="button"><Text style={[styles.choiceText,mode===k&&styles.choiceTextOn]}>{v}</Text></TouchableOpacity>)}</View>
    <Text style={styles.section}>{tr('accent')}</Text>
    <View style={styles.row}>{accents.map(([k,v])=><TouchableOpacity key={k} onPress={()=>setAccent(k)} style={[styles.choice,accent===k&&styles.selected]} accessibilityRole="button"><Text style={[styles.choiceText,accent===k&&styles.choiceTextOn]}>{v}</Text></TouchableOpacity>)}</View>
   </View>

@@ -7,6 +7,7 @@ import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import Icon from './Icon'
 import { useT } from '../i18n'
+import { ensurePermission, permissionAlert } from '../utils/permissions'
 import { fmt } from '../utils/format'
 import { getItems, getLastEntries } from '../services/dataService'
 import { unitLabel } from '../data/catalog'
@@ -56,9 +57,9 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
   async function openDeviceContacts() {
     try {
       setContactsLoading(true)
-      const permission = await Contacts.requestPermissionsAsync()
-      if (permission.status !== 'granted') {
-        Alert.alert(tr('contactPermissionTitle'), tr('contactPermissionMessage'))
+      const permission = await ensurePermission(Contacts)
+      if (!permission.granted) {
+        permissionAlert(tr, tr('contactPermissionTitle'), tr('contactPermissionMessage'), permission.blocked)
         return
       }
       // Read all pages to avoid omitting contacts from large address books.
@@ -67,7 +68,7 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
       let hasNextPage = true
       while (hasNextPage) {
         const result = await Contacts.getContactsAsync({
-          fields: [Contacts.Fields.Name, Contacts.Fields.PhoneNumbers],
+          fields: [Contacts.Fields.Name, Contacts.Fields.FirstName, Contacts.Fields.LastName, Contacts.Fields.Company, Contacts.Fields.PhoneNumbers],
           sort: Contacts.SortTypes.FirstName,
           pageSize: 500,
           pageOffset,
@@ -81,11 +82,12 @@ export default function ManualEntryForm({ onAdd, onImportContacts, customers = [
         .flatMap((contact) => (contact.phoneNumbers || [])
           .filter((item) => item.number)
           .map((phoneEntry, phoneIndex) => {
-            if (!contact.name) return null
+            const contactName = contact.name || [contact.firstName, contact.lastName].filter(Boolean).join(' ') || contact.company
+            if (!contactName) return null
             const digits = String(phoneEntry.number).replace(/\D/g, '')
             const normalizedPhone = digits.length >= 10 ? digits.slice(-10) : digits
             if (normalizedPhone.length !== 10 || !/^[6-9]\d{9}$/.test(normalizedPhone)) return null
-            return { id: `${contact.id}:${phoneIndex}`, contactId: contact.id, name: contact.name, phone: normalizedPhone, displayPhone: phoneEntry.number }
+            return { id: `${contact.id}:${phoneIndex}`, contactId: contact.id, name: contactName, phone: normalizedPhone, displayPhone: phoneEntry.number }
           }))
         .filter(Boolean)
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -358,12 +360,12 @@ const makeStyles = (colors) => StyleSheet.create({
   contactSearch: { height: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, marginBottom: 10 },
   contactActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 },
   multiSelectButton: { flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: colors.milk, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
-  multiSelectButtonActive: { backgroundColor: colors.milk, borderColor: colors.milk },
+  multiSelectButtonActive: { backgroundColor: colors.brand, borderColor: colors.milk },
   multiSelectText: { color: colors.milk, fontSize: 12, fontWeight: '700' },
   multiSelectTextActive: { color: '#FFFFFF' },
   selectAllText: { color: colors.milk, fontSize: 12, fontWeight: '700' },
   selectionCount: { color: colors.inkSoft, fontSize: 11, marginBottom: 7 },
-  importContactsButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.milk, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 13, marginTop: 10 },
+  importContactsButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.brand, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 13, marginTop: 10 },
   importContactsButtonDisabled: { opacity: 0.45 },
   importContactsText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   contactRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
@@ -390,7 +392,7 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: 'center'
   },
   typeBtnOwe: { backgroundColor: colors.alert, borderColor: colors.alert },
-  typeBtnPaid: { backgroundColor: colors.milk, borderColor: colors.milk },
+  typeBtnPaid: { backgroundColor: colors.brand, borderColor: colors.milk },
   typeText: { color: colors.ink, fontWeight: '600' },
   typeTextActive: { color: '#fff', fontWeight: '700' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14, marginTop: -4 },

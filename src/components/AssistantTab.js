@@ -42,8 +42,13 @@ export default function AssistantTab({ pending = 0 }) {
     <View style={styles.wrap}>
       <View style={styles.head}>
         <View style={styles.titleRow}>
-          <Icon name="chatbubble" size={22} color={colors.milk} />
-          <Text style={styles.title}>{tr('p6Title')}</Text>
+          <View style={styles.headIcon}>
+            <Icon name="chatbubble" size={20} color={colors.milk} />
+          </View>
+          <View style={styles.titleCopy}>
+            <Text style={styles.title}>{tr('p6Title')}</Text>
+            <Text style={styles.headHint}>{tr('p6TryAsking')}</Text>
+          </View>
         </View>
         {messages.length ? (
           <TouchableOpacity onPress={() => setMessages([])} disabled={busy} accessibilityRole="button" accessibilityLabel={tr('p6New')} hitSlop={8}>
@@ -54,7 +59,16 @@ export default function AssistantTab({ pending = 0 }) {
 
       {!messages.length ? (
         <View style={styles.card}>
-          <Text style={styles.intro}>{tr('p6Intro')}</Text>
+          <View style={styles.welcomeRow}>
+            <View style={styles.welcomeIcon}>
+              <Text style={styles.welcomeEmoji}>✦</Text>
+            </View>
+            <View style={styles.welcomeCopy}>
+              <Text style={styles.welcomeTitle}>{tr('p6Title')}</Text>
+              <Text style={styles.intro}>{tr('p6Intro')}</Text>
+            </View>
+          </View>
+          <View style={styles.sectionDivider} />
           <Text style={styles.tryLabel}>{tr('p6TryAsking')}</Text>
           <View style={styles.chips}>
             {CHIP_KEYS.map((k) => (
@@ -141,23 +155,32 @@ export default function AssistantTab({ pending = 0 }) {
 }
 
 const makeStyles = (c) => StyleSheet.create({
-  wrap: { gap: 10 },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  wrap: { gap: 12 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 2 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
+  headIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: c.milkLight, alignItems: 'center', justifyContent: 'center' },
+  titleCopy: { flex: 1, minWidth: 0 },
   title: { fontSize: 18, fontWeight: '800', color: c.ink },
-  link: { color: c.milk, fontWeight: '700', fontSize: 13 },
-  card: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, padding: 16 },
-  intro: { color: c.ink, fontSize: 14, lineHeight: 21 },
-  tryLabel: { color: c.inkSoft, fontSize: 12, fontWeight: '700', marginTop: 14, marginBottom: 8 },
-  privacy: { color: c.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 14 },
+  headHint: { color: c.inkSoft, fontSize: 11, lineHeight: 15, marginTop: 2 },
+  link: { color: c.milk, fontWeight: '800', fontSize: 13, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: c.milkLight, borderRadius: 12, overflow: 'hidden' },
+  card: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, padding: 16, elevation: 1 },
+  welcomeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  welcomeIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: c.milkLight, alignItems: 'center', justifyContent: 'center' },
+  welcomeEmoji: { color: c.milkDark, fontSize: 25, fontWeight: '900', lineHeight: 29 },
+  welcomeCopy: { flex: 1, minWidth: 0, gap: 4 },
+  welcomeTitle: { color: c.ink, fontSize: 16, fontWeight: '800' },
+  intro: { color: c.inkSoft, fontSize: 13, lineHeight: 19 },
+  sectionDivider: { height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginTop: 16, marginBottom: 2 },
+  tryLabel: { color: c.ink, fontSize: 12, fontWeight: '800', marginTop: 12, marginBottom: 2 },
+  privacy: { color: c.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 14, paddingTop: 10, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
-  chip: { backgroundColor: c.milkLight, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9, maxWidth: '100%' },
-  chipText: { color: c.milkDark, fontSize: 13, fontWeight: '600' },
+  chip: { backgroundColor: c.milkLight, borderColor: c.line, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 10, maxWidth: '100%' },
+  chipText: { color: c.milkDark, fontSize: 13, fontWeight: '700', lineHeight: 18 },
   userRow: { alignItems: 'flex-end' },
-  userBubble: { backgroundColor: c.milk, borderRadius: radius.lg, borderBottomRightRadius: 4, paddingHorizontal: 14, paddingVertical: 10, maxWidth: '86%' },
+  userBubble: { backgroundColor: c.brand, borderRadius: radius.lg, borderBottomRightRadius: 5, paddingHorizontal: 15, paddingVertical: 11, maxWidth: '86%', elevation: 1 },
   userText: { color: '#fff', fontSize: 14, lineHeight: 20 },
   botRow: { alignItems: 'flex-start' },
-  botBubble: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderBottomLeftRadius: 4, padding: 14, maxWidth: '94%' },
+  botBubble: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderBottomLeftRadius: 5, padding: 15, maxWidth: '94%' },
   botWarn: { backgroundColor: c.alertLight, borderColor: c.alert },
   botText: { color: c.ink, fontSize: 14, lineHeight: 21 },
   typing: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -171,6 +194,6 @@ const makeStyles = (c) => StyleSheet.create({
   basis: { flexShrink: 1, color: c.inkSoft, fontSize: 11, lineHeight: 16 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
   input: { flex: 1, minHeight: 48, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 16, color: c.ink, fontSize: 14 },
-  sendBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.milk, alignItems: 'center', justifyContent: 'center' },
+  sendBtn: { width: 50, height: 50, borderRadius: 17, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center', elevation: 2 },
   sendOff: { opacity: 0.4 }
 })

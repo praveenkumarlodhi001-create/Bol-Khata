@@ -335,6 +335,58 @@ test('V-Khatabook API', { skip: !URI && 'TEST_MONGODB_URI set nahi hai' }, async
     assert.equal(off.body.customers.find((c) => c.id === cust.id).daily, null)
   })
 
+  await t.test('vasooli: lastPaidAt, vaada-tareekh, bhasha, is hafte ki payment', async () => {
+    const owner = (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body
+    const day = (n) => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10) // IST din
+    await call('POST', '/api/transactions', { token: owner.token, body: { name: 'Vasooli Mohan', amount: 500, type: 'udhar' } })
+    let list = (await call('GET', '/api/customers', { token: owner.token })).body
+    let c = list.customers.find((x) => x.name === 'Vasooli Mohan')
+    assert.equal(c.lastPaidAt, null) // abhi kabhi payment nahi
+    assert.equal(c.promiseAt, null)
+    assert.equal(c.lang, null)
+    assert.equal(typeof list.summary.weekPaid, 'number')
+    const before = list.summary.weekPaid
+
+    // vaada: sahi din chalta hai, galat / beeta hua / bahut aage nahi
+    assert.equal((await call('PATCH', `/api/customers/${c.id}`, { token: owner.token, body: { promise: day(2) } })).status, 200)
+    for (const bad of [day(-1), day(366), '2026-02-31', 'kal', { $gt: '' }, 5]) {
+      assert.equal((await call('PATCH', `/api/customers/${c.id}`, { token: owner.token, body: { promise: bad } })).status, 400, JSON.stringify(bad))
+    }
+    let r = await call('PATCH', `/api/customers/${c.id}`, { token: owner.token, body: { lang: 'en' } })
+    assert.equal(r.body.customers.find((x) => x.id === c.id).promiseAt, day(2))
+    assert.equal(r.body.customers.find((x) => x.id === c.id).lang, 'en')
+    assert.equal((await call('PATCH', `/api/customers/${c.id}`, { token: owner.token, body: { lang: 'fr' } })).status, 400)
+    // dusre dukaandar ka grahak nahi badal sakte
+    const other = (await call('POST', '/api/auth/login', { body: { email: emailB, password: 'secret2' } })).body
+    assert.equal((await call('PATCH', `/api/customers/${c.id}`, { token: other.token, body: { promise: day(1) } })).status, 404)
+
+    // aadhi payment: lastPaidAt bharta hai, vaada rehta hai, is hafte ki payment badhti hai
+    r = await call('POST', '/api/transactions', { token: owner.token, body: { name: 'Vasooli Mohan', amount: 200, type: 'payment' } })
+    c = r.body.customers.find((x) => x.name === 'Vasooli Mohan')
+    assert.ok(c.lastPaidAt)
+    assert.equal(c.balance, 300)
+    assert.equal(c.promiseAt, day(2))
+    assert.equal(r.body.summary.weekPaid, before + 200)
+
+    // poora chuka do: vaada hat jaata hai
+    r = await call('POST', '/api/transactions', { token: owner.token, body: { name: 'Vasooli Mohan', amount: 300, type: 'payment' } })
+    c = r.body.customers.find((x) => x.name === 'Vasooli Mohan')
+    assert.equal(c.balance, 0)
+    assert.equal(c.promiseAt, null)
+
+    // vaada saaf karna
+    await call('PATCH', `/api/customers/${c.id}`, { token: owner.token, body: { lang: null } })
+    assert.equal((await call('GET', '/api/customers', { token: owner.token })).body.customers.find((x) => x.id === c.id).lang, null)
+
+    // purana grahak (lastPaidAt field hi nahi): overview apne aap bhar deta hai
+    const { Customer: C, Transaction: T } = require('../src/models')
+    const doc = await C.findById(c.id)
+    await C.collection.updateOne({ _id: doc._id }, { $unset: { lastPaidAt: '' } })
+    const healed = (await call('GET', '/api/customers', { token: owner.token })).body.customers.find((x) => x.id === c.id)
+    const last = await T.findOne({ c: doc._id, t: 1 }).sort({ d: -1 })
+    assert.equal(healed.lastPaidAt, new Date(last.d).toISOString())
+  })
+
   await t.test('UPI ID: dukaandaar rakh sakta hai, galat nahi chalti', async () => {
     const owner = (await call('POST', '/api/auth/login', { body: { email: emailA, password: 'secret1' } })).body
     assert.equal(owner.user.upiId, null)
@@ -553,6 +605,31 @@ test('V-Khatabook API', { skip: !URI && 'TEST_MONGODB_URI set nahi hai' }, async
     const bad = await call('POST', '/api/auth/password/reset', { body: { identifier: emailC, code: loginOtp.body.devOtp, newPassword: 'hack123' } })
     assert.equal(bad.status, 400)
     assert.equal((await call('POST', '/api/auth/login', { body: { email: emailC, password: 'hack123' } })).status, 401)
+  })
+
+
+  await t.test('mode: buyer-signup account Seller mode me seller APIs chala sakta hai, seller Buyer mode me band, hisaab bacha rehta hai', async () => {
+    // buyer ke roop me signup
+    const phone = mkPhone(); phones.push(phone)
+    const sent = await call('POST', '/api/auth/otp/send', { body: { phone, purpose: 'signup', name: 'Dual User', role: 'buyer' } })
+    const signed = await call('POST', '/api/auth/otp/verify', { body: { phone, code: sent.body.devOtp, purpose: 'signup' } })
+    const token = signed.body.token
+    assert.equal((await call('GET', '/api/customers', { token })).body.code, 'seller_only')
+    assert.equal((await call('PATCH', '/api/auth/mode', { token, body: { mode: 'admin' } })).status, 400)
+    const toSeller = await call('PATCH', '/api/auth/mode', { token, body: { mode: 'seller' } })
+    assert.equal(toSeller.body.user.activeMode, 'seller')
+    assert.equal(toSeller.body.user.role, 'buyer') // signup role badalta nahi
+    assert.equal((await call('GET', '/api/customers', { token })).status, 200) // server bhi seller mode maanta hai
+    const entry = await call('POST', '/api/transactions', { token, body: { name: 'Mode Customer', amount: 25, type: 'udhar' } })
+    assert.equal(entry.status, 201)
+    // wapas Buyer mode: shop APIs band, wahi token
+    await call('PATCH', '/api/auth/mode', { token, body: { mode: 'buyer' } })
+    assert.equal((await call('GET', '/api/customers', { token })).body.code, 'seller_only')
+    assert.equal((await call('GET', '/api/auth/me', { token })).body.user.activeMode, 'buyer')
+    // Seller mode me wapas: hisaab jaisa tha waisa
+    await call('PATCH', '/api/auth/mode', { token, body: { mode: 'seller' } })
+    const list = await call('GET', '/api/customers', { token })
+    assert.equal(list.body.customers.some((c) => c.name === 'Mode Customer'), true)
   })
 
   await t.test('kharab JSON par JSON error aata hai', async () => {

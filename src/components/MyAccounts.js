@@ -1,5 +1,7 @@
+import GettingStarted from './GettingStarted'
 import { useEffect, useState, useCallback } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet, Linking } from 'react-native'
+import Icon from './Icon'
 import Input from './ui/Input'
 import Button from './ui/Button'
 import TransactionHistory from './TransactionHistory'
@@ -9,7 +11,6 @@ import Avatar from './Avatar'
 import { fmt } from '../utils/format'
 import { getMyAccounts, getMyHistory, linkByCode } from '../services/dataService'
 import { useT } from '../i18n'
-import { Linking } from 'react-native'
 import QrModal from './QrModal'
 import { upiUri } from '../utils/messages'
 import { businessLabel } from '../data/catalog'
@@ -103,7 +104,10 @@ export default function MyAccounts({ refreshKey, onToast }) {
       )}
 
       {data && accounts.length === 0 && (
-        <Text style={styles.empty}>{tr('noAccounts')}</Text>
+        <>
+          <Text style={styles.empty}>{tr('noAccounts')}</Text>
+          <GettingStarted role="buyer" />
+        </>
       )}
 
       {accounts.map((a) => {
@@ -125,7 +129,7 @@ export default function MyAccounts({ refreshKey, onToast }) {
               <View style={{ marginTop: 10 }}>
                 <View style={styles.shopBox}>
                   <Text style={styles.shopLine}>{a.shopName}{a.shopBusinessType ? ` · ${businessLabel(a.shopBusinessType, lang)}` : ''}</Text>
-                  {a.shopPhone ? <TouchableOpacity onPress={() => Linking.openURL('tel:' + a.shopPhone).catch(() => {})}><Text style={styles.shopPhone}>📞 +91 {a.shopPhone}</Text></TouchableOpacity> : null}
+                  {a.shopPhone ? <TouchableOpacity onPress={() => Linking.openURL('tel:' + a.shopPhone).catch(() => {})}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><Icon name="call" size={14} color={colors.milk} /><Text style={styles.shopPhone}>+91 {a.shopPhone}</Text></View></TouchableOpacity> : null}
                   {a.shopUpiId ? <Text style={styles.shopLine}>UPI: {a.shopUpiId}</Text> : <Text style={styles.meta}>{tr('shopNoUpi')}</Text>}
                   {a.shopUpiId ? (
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>

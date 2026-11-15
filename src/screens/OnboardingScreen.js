@@ -6,7 +6,7 @@ import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
 import { BRAND_NAME } from '../config/brand'
 
-// Pehli baar app kholne par: app icon ka animation popup, phir 3 chhoti slides (skip kar sakte hain), phir login/signup.
+// Pehli baar app kholne par: app icon ka animation popup, phir 4 chhoti slides (4th: dobara install / naya phone -> same number se login) (skip kar sakte hain), phir login/signup.
 export default function OnboardingScreen({ onDone }) {
   const { colors } = useTheme()
   const { tr, lang, setLang } = useT()
@@ -31,7 +31,8 @@ export default function OnboardingScreen({ onDone }) {
   const slides = [
     { icon: '📒', title: tr('ob1Title'), text: tr('ob1Text') },
     { icon: '🧾', title: tr('ob2Title'), text: tr('ob2Text') },
-    { icon: '💳', title: tr('ob3Title'), text: tr('ob3Text') }
+    { icon: '💳', title: tr('ob3Title'), text: tr('ob3Text') },
+    { icon: '🔁', title: tr('ob4Title'), text: tr('ob4Text') }
   ]
   const s = slides[slide]
   return (
