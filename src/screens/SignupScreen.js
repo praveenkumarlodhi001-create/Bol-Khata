@@ -120,7 +120,7 @@ const makeStyles = (colors) => StyleSheet.create({
   roleWrap: { marginBottom: 12 },
   roleRow: { flexDirection: 'row', gap: 10, marginTop: 7 },
   roleChoice: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' },
-  roleChoiceOn: { backgroundColor: colors.brand, borderColor: colors.milk },
+  roleChoiceOn: { backgroundColor: colors.milk, borderColor: colors.milk },
   roleText: { color: colors.ink, fontWeight: '600' },
   roleTextOn: { color: colors.onMilk || '#FFFFFF' },
   formError: {

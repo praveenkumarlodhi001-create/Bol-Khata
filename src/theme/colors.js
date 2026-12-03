@@ -5,7 +5,6 @@ export const colors = {
   inkSoft: '#7B8A83',
   line: '#E5ECE7',
   milk: '#2E6E5E',
-  brand: '#2E6E5E',
   milkDark: '#1F4D41',
   milkLight: '#E3F1EC',
   alert: '#C24A3B',

@@ -177,7 +177,7 @@ const makeStyles = (c) => StyleSheet.create({
   chip: { backgroundColor: c.milkLight, borderColor: c.line, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 10, maxWidth: '100%' },
   chipText: { color: c.milkDark, fontSize: 13, fontWeight: '700', lineHeight: 18 },
   userRow: { alignItems: 'flex-end' },
-  userBubble: { backgroundColor: c.brand, borderRadius: radius.lg, borderBottomRightRadius: 5, paddingHorizontal: 15, paddingVertical: 11, maxWidth: '86%', elevation: 1 },
+  userBubble: { backgroundColor: c.milk, borderRadius: radius.lg, borderBottomRightRadius: 5, paddingHorizontal: 15, paddingVertical: 11, maxWidth: '86%', elevation: 1 },
   userText: { color: '#fff', fontSize: 14, lineHeight: 20 },
   botRow: { alignItems: 'flex-start' },
   botBubble: { backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, borderBottomLeftRadius: 5, padding: 15, maxWidth: '94%' },
@@ -194,6 +194,6 @@ const makeStyles = (c) => StyleSheet.create({
   basis: { flexShrink: 1, color: c.inkSoft, fontSize: 11, lineHeight: 16 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
   input: { flex: 1, minHeight: 48, backgroundColor: c.panel, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 16, color: c.ink, fontSize: 14 },
-  sendBtn: { width: 50, height: 50, borderRadius: 17, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center', elevation: 2 },
+  sendBtn: { width: 50, height: 50, borderRadius: 17, backgroundColor: c.milk, alignItems: 'center', justifyContent: 'center', elevation: 2 },
   sendOff: { opacity: 0.4 }
 })

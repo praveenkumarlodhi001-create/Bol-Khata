@@ -100,9 +100,6 @@ export function applyPending(base, queue) {
   const list = (base.customers || []).map((c) => ({ ...c }))
   const byName = new Map(list.map((c) => [c.name, c]))
   let pending = 0
-  // is hafte ki payment: server ka aankda + phone me ruki payments (server purana ho to number nahi hota, line chhupi rehti hai)
-  const weekStart = base.summary && base.summary.weekStart
-  let pendingWeekPaid = base.summary && typeof base.summary.weekPaid === 'number' ? base.summary.weekPaid : null
   for (const it of queue) {
     if (it.error) continue
     pending++
@@ -121,20 +118,13 @@ export function applyPending(base, queue) {
         balance: 0,
         count: 0,
         lastAt: null,
-        lastPaidAt: null,
-        promiseAt: null,
-        lang: null,
         localOnly: true
       }
       list.push(c)
       byName.set(it.name, c)
     }
     if (it.type === 'udhar') c.given = round2(c.given + it.amount)
-    else {
-      c.paid = round2(c.paid + it.amount)
-      if (!c.lastPaidAt || it.at > c.lastPaidAt) c.lastPaidAt = it.at // der ki ginti ke liye
-      if (typeof pendingWeekPaid === 'number' && weekStart && it.at >= weekStart) pendingWeekPaid = round2(pendingWeekPaid + it.amount)
-    }
+    else c.paid = round2(c.paid + it.amount)
     c.balance = round2(c.given - c.paid)
     c.count += 1
     if (!c.lastAt || it.at > c.lastAt) c.lastAt = it.at
@@ -146,8 +136,7 @@ export function applyPending(base, queue) {
     given: round2(list.reduce((s, c) => s + c.given, 0)),
     paid: round2(list.reduce((s, c) => s + c.paid, 0)),
     owed: round2(list.reduce((s, c) => s + (c.balance > 0 ? c.balance : 0), 0)),
-    owingCount: list.filter((c) => c.balance > 0).length,
-    ...(pendingWeekPaid === null ? {} : { weekPaid: pendingWeekPaid, weekStart })
+    owingCount: list.filter((c) => c.balance > 0).length
   }
   return {
     ...base,
@@ -391,10 +380,6 @@ export const previewRestore = (backup) => call('/api/restore/preview', { method:
 export const restoreBackup = (backup, digest) =>
   viaServer('/api/restore', { method: 'POST', body: { backup, confirm: { digest } }, timeoutMs: 2 * WRITE_TIMEOUT_MS })
 // Everything this account owns, readable (the app turns it into CSV)
-// Phase 6: read-only question about this shopkeeper's own ledger. The server answers from real entries and may ask a question back.
-export const askAssistant = (question, lang, customerId = null) =>
-  call('/api/assistant/ask', { method: 'POST', body: { question, lang: lang === 'en' ? 'en' : 'hi', ...(customerId ? { customerId } : {}) }, timeoutMs: 20000 })
-
 export const getExport = () => call('/api/export', { timeoutMs: WRITE_TIMEOUT_MS })
 
 // When was the last backup shared from this phone? (tiny note only — never the backup itself)

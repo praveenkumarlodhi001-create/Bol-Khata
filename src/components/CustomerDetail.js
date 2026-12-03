@@ -9,7 +9,7 @@ import { radius, shadow } from '../theme/colors'
 import { useTheme } from '../theme/ThemeContext'
 import { useT } from '../i18n'
 import { fmt, fmtDate } from '../utils/format'
-import { reminderText, reminderTexts, statementText, receiptText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
+import { reminderText, statementText, receiptText, sendWhatsApp, sendSms, shareText } from '../utils/messages'
 import { sharePdfStatement, shareReceiptPdf } from '../utils/pdf'
 import { buildStatement, withRunningBalance, parseDateInput, startOfDay, endOfDay } from '../utils/ledger'
 import MessagePreview from './MessagePreview'
@@ -47,7 +47,7 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
   const [customRange, setCustomRange] = useState(null) // { from, to } in ms
   const [msg, setMsg] = useState('')
   const [editEntry, setEditEntry] = useState(null) // { id, amount, reason, type }
-  const [editCust, setEditCust] = useState(null) // { name, phone, lang: '' | 'hi' | 'en' }
+  const [editCust, setEditCust] = useState(null) // { name, phone }
   const [editDaily, setEditDaily] = useState(null) // { amount, reason } for a recurring transaction
   const [busy, setBusy] = useState(false)
 
@@ -114,15 +114,10 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
   // Reminders, receipts and statements always open an editable preview first; nothing is sent silently.
   function remind(kind) {
     if (!(c.balance > 0)) return setMsg(tr('customerNoOutstanding'))
-    const useLang = c.lang || lang // grahak ki apni bhasha, nahi to dukaan ki
-    const text = reminderText(shopName, c, upiId, useLang)
+    const text = reminderText(shopName, c, upiId, lang)
     if (!text) return setMsg(tr('customerNoOutstanding'))
     if (!c.phone) setMsg(tr('customerPhoneNeeded'))
-    const all = reminderTexts(shopName, c, upiId, useLang)
-    setPreview({
-      title: tr('previewReminderTitle'), text, phone: c.phone, primary: kind === 'sms' ? 'sms' : 'whatsapp', requestNote: true,
-      tone: 'soft', tones: [{ key: 'soft', label: tr('toneSoft'), text: all.soft }, { key: 'direct', label: tr('toneDirect'), text: all.direct }, { key: 'final', label: tr('toneFinal'), text: all.final }]
-    })
+    setPreview({ title: tr('previewReminderTitle'), text, phone: c.phone, primary: kind === 'sms' ? 'sms' : 'whatsapp', requestNote: true })
   }
 
   function openStatement() {
@@ -218,7 +213,7 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
     const phone = editCust.phone.trim()
     if (!name) return setMsg(tr('customerNameRequired'))
     if (phone && !/^[6-9]\d{9}$/.test(phone)) return setMsg(tr('invalidPhone'))
-    const ok = await run(() => editCustomer(c.id, { name, phone, lang: editCust.lang || null }), tr('customerUpdated'))
+    const ok = await run(() => editCustomer(c.id, { name, phone }), tr('customerUpdated'))
     if (ok) setEditCust(null)
   }
 
@@ -288,7 +283,7 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.act}
-              onPress={() => setEditCust({ name: c.name, phone: c.phone || '', lang: c.lang || '' })}
+              onPress={() => setEditCust({ name: c.name, phone: c.phone || '' })}
               activeOpacity={0.8}
             >
               <Text style={styles.actText}>{tr('editCustomerDetails')}</Text>
@@ -312,14 +307,6 @@ export default function CustomerDetail({ customer, shopName, upiId, onClose, onD
                 value={editCust.phone}
                 onChangeText={(v) => setEditCust({ ...editCust, phone: v })}
               />
-              <Text style={styles.langLabel}>{tr('customerLangLabel')}</Text>
-              <View style={styles.langRow}>
-                {[['', tr('customerLangDefault')], ['hi', 'हिंदी'], ['en', 'English']].map(([key, label]) => (
-                  <TouchableOpacity key={key || 'default'} style={[styles.langChip, editCust.lang === key && styles.langChipOn]} onPress={() => setEditCust({ ...editCust, lang: key })} accessibilityRole="button" accessibilityState={{ selected: editCust.lang === key }}>
-                    <Text style={[styles.langText, editCust.lang === key && styles.langTextOn]}>{label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
               <View style={styles.twoBtns}>
                 <Button title={tr('cancelAction')} variant="ghost" onPress={() => setEditCust(null)} style={{ flex: 1 }} />
                 <Button title={tr('saveAction')} icon="checkmark" onPress={saveCustomer} loading={busy} style={{ flex: 1 }} />
@@ -499,23 +486,17 @@ const makeStyles = (colors) => StyleSheet.create({
   del: { backgroundColor: colors.alertLight },
   form: { backgroundColor: colors.panel, borderRadius: radius.lg, padding: 16, marginBottom: 14 },
   twoBtns: { flexDirection: 'row', gap: 10 },
-  langLabel: { color: colors.inkSoft, fontSize: 12, fontWeight: '700', marginTop: 4 },
-  langRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
-  langChip: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  langChipOn: { backgroundColor: colors.milkLight, borderColor: colors.milk },
-  langText: { color: colors.ink, fontWeight: '600', fontSize: 13 },
-  langTextOn: { color: colors.milkDark, fontWeight: '800' },
   sec: { fontSize: 17, fontWeight: '800', color: colors.milkDark, marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { backgroundColor: colors.panel, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: colors.line },
-  chipOn: { backgroundColor: colors.brand, borderColor: colors.milk },
+  chipOn: { backgroundColor: colors.milk, borderColor: colors.milk },
   chipText: { color: colors.inkSoft, fontWeight: '700', fontSize: 12 },
   chipTextOn: { color: '#fff' },
   rangeSum: { color: colors.inkSoft, fontSize: 12, marginBottom: 8 },
   typeRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   typeBtn: { flex: 1, borderWidth: 1.5, borderColor: colors.line, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' },
   typeOwe: { backgroundColor: colors.alert, borderColor: colors.alert },
-  typePaid: { backgroundColor: colors.brand, borderColor: colors.milk },
+  typePaid: { backgroundColor: colors.milk, borderColor: colors.milk },
   typeOff: { color: colors.ink, fontWeight: '600' },
   typeOn: { color: '#fff', fontWeight: '700' },
   list: { backgroundColor: colors.panel, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 4 },

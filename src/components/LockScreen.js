@@ -59,7 +59,7 @@ const makeStyles = (c) => StyleSheet.create({
   sub: { color: c.inkSoft, marginTop: 6, marginBottom: 22 },
   dots: { flexDirection: 'row', gap: 16, marginBottom: 10 },
   dot: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: c.milk },
-  dotOn: { backgroundColor: c.brand },
+  dotOn: { backgroundColor: c.milk },
   msg: { color: c.alert, minHeight: 20, marginBottom: 12, fontSize: 13 },
   pad: { flexDirection: 'row', flexWrap: 'wrap', width: 264, justifyContent: 'center' },
   key: { width: 76, height: 64, margin: 6, borderRadius: 16, backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' },

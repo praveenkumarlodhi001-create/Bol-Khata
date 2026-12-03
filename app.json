@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bol-Khata",
     "slug": "bol-khata",
-    "version": "1.22.0",
+    "version": "1.17.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,7 +11,6 @@
     ],
     "android": {
       "package": "com.bolkhata.app",
-      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#2E6E5E",
@@ -20,12 +19,6 @@
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_CONTACTS"
-      ],
-      "blockedPermissions": [
-        "android.permission.WRITE_CONTACTS",
-        "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "ios": {
@@ -75,8 +68,10 @@
           }
         }
       ],
-      "expo-notifications",
-      "expo-font"
+      "expo-font",
+      "expo-secure-store",
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "extra": {
       "apiUrl": "https://bol-khata.onrender.com",
