@@ -1,0 +1,1 @@
+module.exports = { createContext: () => ({}), useContext: () => ({}), useEffect() {}, useMemo: (f) => f(), useState: (v) => [v, () => {}], memo: (f) => f, createElement: (type, props, ...children) => ({ type, props: { ...(props || {}), children: children.length ? children : (props && props.children) } }) }
